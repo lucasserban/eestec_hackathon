@@ -42,21 +42,22 @@ public class AlertService {
                       Map<String, Object> details) {
         try {
             String json = mapper.writeValueAsString(details == null ? Map.of() : details);
-            Boolean inserted = jdbc.queryForObject("""
+            Map<String, Object> row = jdbc.queryForMap("""
                     INSERT INTO alerts (dedupe_key, rule, severity, title, message, details)
                     VALUES (?, ?, ?, ?, ?, ?::jsonb)
                     ON CONFLICT (dedupe_key) WHERE resolved_at IS NULL
                     DO UPDATE SET last_seen = now(), occurrences = alerts.occurrences + 1,
                                   message = EXCLUDED.message, details = EXCLUDED.details,
                                   severity = EXCLUDED.severity, title = EXCLUDED.title
-                    RETURNING (xmax = 0)""", Boolean.class,
+                    RETURNING id, (xmax = 0) AS inserted""",
                     dedupeKey, rule, severity.name(), title, message, json);
-            if (Boolean.TRUE.equals(inserted)) {
+            if (Boolean.TRUE.equals(row.get("inserted"))) {
                 var ev = severity == Severity.CRITICAL ? log.atError() : log.atWarn();
                 ev.addKeyValue("alertRule", rule).addKeyValue("severity", severity.name())
                         .addKeyValue("dedupeKey", dedupeKey)
                         .log("ALERT [{}] {} — {}", severity, title, message);
-                notifier.send(rule, severity.name(), title, message, details);
+                notifier.send(AlertNotifier.Event.RAISED, ((Number) row.get("id")).longValue(), rule,
+                        severity.name(), title, message, details);
             }
         } catch (Exception e) {
             log.error("Could not record alert {} ({}): {}", rule, title, e.getMessage());
@@ -65,8 +66,11 @@ public class AlertService {
 
     public void resolve(String dedupeKey) {
         try {
-            int n = jdbc.update("UPDATE alerts SET resolved_at = now() WHERE dedupe_key = ? AND resolved_at IS NULL", dedupeKey);
-            if (n > 0) log.info("Alert resolved: {}", dedupeKey);
+            List<Map<String, Object>> rows = jdbc.queryForList("""
+                    UPDATE alerts SET resolved_at = now() WHERE dedupe_key = ? AND resolved_at IS NULL
+                    RETURNING id, rule, severity, title, details::text AS details""", dedupeKey);
+            if (!rows.isEmpty()) log.info("Alert resolved: {}", dedupeKey);
+            notifyResolved(rows, "Condition cleared — resolved automatically by FileGrid.");
         } catch (Exception e) {
             log.warn("Could not resolve alert {}: {}", dedupeKey, e.getMessage());
         }
@@ -74,10 +78,23 @@ public class AlertService {
 
     /** Auto-resolves event-style alerts (e.g. failover) that stopped recurring. */
     public void resolveQuiet(String rule, int quietSeconds) {
-        jdbc.update("""
+        List<Map<String, Object>> rows = jdbc.queryForList("""
                 UPDATE alerts SET resolved_at = now()
-                WHERE rule = ? AND resolved_at IS NULL AND last_seen < now() - make_interval(secs => ?)""",
+                WHERE rule = ? AND resolved_at IS NULL AND last_seen < now() - make_interval(secs => ?)
+                RETURNING id, rule, severity, title, details::text AS details""",
                 rule, quietSeconds);
+        notifyResolved(rows, "No recurrence for " + quietSeconds + " s — resolved automatically by FileGrid.");
+    }
+
+    private void notifyResolved(List<Map<String, Object>> rows, String message) {
+        for (Map<String, Object> r : rows) {
+            try {
+                notifier.send(AlertNotifier.Event.RESOLVED, ((Number) r.get("id")).longValue(), (String) r.get("rule"),
+                        (String) r.get("severity"), (String) r.get("title"), message, parse((String) r.get("details")));
+            } catch (Exception e) {
+                log.warn("Could not notify resolution of alert {}: {}", r.get("id"), e.getMessage());
+            }
+        }
     }
 
     public List<AlertDto> list(boolean activeOnly, int limit) {
@@ -101,11 +118,19 @@ public class AlertService {
 
     /** Acknowledge + resolve (operator confirms the condition is handled). */
     public boolean close(long id, String actor) {
-        return jdbc.update("""
-                UPDATE alerts SET acknowledged_by = COALESCE(acknowledged_by, ?),
-                                  acknowledged_at = COALESCE(acknowledged_at, now()),
-                                  resolved_at = COALESCE(resolved_at, now())
-                WHERE id = ?""", actor, id) > 0;
+        // prev captures whether the alert was still active, so only a real resolution is notified.
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                WITH prev AS (SELECT id, resolved_at IS NULL AS was_active FROM alerts WHERE id = ? FOR UPDATE)
+                UPDATE alerts a SET acknowledged_by = COALESCE(a.acknowledged_by, ?),
+                                    acknowledged_at = COALESCE(a.acknowledged_at, now()),
+                                    resolved_at = COALESCE(a.resolved_at, now())
+                FROM prev WHERE a.id = prev.id
+                RETURNING a.id, a.rule, a.severity, a.title, a.details::text AS details, prev.was_active""", id, actor);
+        if (rows.isEmpty()) return false;
+        if (Boolean.TRUE.equals(rows.get(0).get("was_active"))) {
+            notifyResolved(rows, "Resolved by " + actor + ".");
+        }
+        return true;
     }
 
     private static Instant ts(java.sql.Timestamp t) {

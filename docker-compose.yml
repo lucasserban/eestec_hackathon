@@ -77,6 +77,8 @@ services:
       API_KEY: ${FILEGRID_API_KEY:?Run ./start.sh first}
       MASTER_KEY: ${FILEGRID_MASTER_KEY:?Run ./start.sh first}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_NOTIFIER_URL: http://discord-notifier:8095/alerts
+      ALERT_NOTIFIER_TOKEN: ${ALERT_NOTIFIER_TOKEN:?Run ./start.sh first}
       SIMULATOR_URL: http://simulator:8090
       POLICY_SEED_FILE: /config/routing-policies.yml
       UPLOAD_STAGING_DIR: /data/staging
@@ -223,6 +225,32 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Discord alert notifier (send-only). Receives alert events from filegrid-api
+  # on app-net and posts them to #admin-alerts / #dispatch-alerts. egress-net
+  # gives it outbound internet for Discord; it publishes no ports. Runs in a
+  # harmless "disabled" mode when the DISCORD_* settings are empty.
+  # ---------------------------------------------------------------------------
+  discord-notifier:
+    build: ./discord-notifier
+    image: filegrid/discord-notifier:local
+    environment:
+      ALERT_NOTIFIER_TOKEN: ${ALERT_NOTIFIER_TOKEN:?Run ./start.sh first}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      DISCORD_ADMIN_CHANNEL_ID: ${DISCORD_ADMIN_CHANNEL_ID:-}
+      DISCORD_DISPATCH_CHANNEL_ID: ${DISCORD_DISPATCH_CHANNEL_ID:-}
+      DISCORD_ADMIN_ROLE_ID: ${DISCORD_ADMIN_ROLE_ID:-}
+      DISCORD_DISPATCH_ROLE_ID: ${DISCORD_DISPATCH_ROLE_ID:-}
+      DISCORD_DISPATCH_RULES: ${DISCORD_DISPATCH_RULES:-}
+    networks: [app-net, egress-net]
+    deploy:
+      resources:
+        limits:
+          memory: 128m
     restart: unless-stopped
     logging: *logging
 

@@ -45,8 +45,13 @@ public record FileGridProperties(
 
     public record BulkheadSpec(int threads, int queue) {}
 
-    public record Alerts(String webhookUrl, Duration faultP95Threshold, int duplicateSpikePerMinute,
-                         Duration evaluationInterval) {}
+    /**
+     * @param webhookUrl    optional Slack/Teams-compatible webhook
+     * @param notifierUrl   optional internal notifier service (e.g. the Discord notifier container)
+     * @param notifierToken shared secret sent to the notifier in {@code X-FileGrid-Notifier-Token}
+     */
+    public record Alerts(String webhookUrl, String notifierUrl, String notifierToken, Duration faultP95Threshold,
+                         int duplicateSpikePerMinute, Duration evaluationInterval) {}
 
     public record Simulator(String url) {}
 
