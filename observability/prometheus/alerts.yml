@@ -1,30 +1,46 @@
-# Prometheus-side mirror of FileGrid's business alerts (the API also evaluates
-# them itself and pushes them to the UI / webhook). Visible under
-# Grafana -> Alerting or Prometheus /alerts.
+# Prometheus-side mirror of FileGrid's business & smart-grid alerts (the API
+# also evaluates them itself and pushes them to the UI / Discord webhook).
+# Visible under Grafana -> Alerting or Prometheus /alerts.
 groups:
   - name: filegrid-business
     rules:
       - alert: StorageBackendDown
         expr: min by (storage) (filegrid_storage_up) == 0
         for: 15s
-        labels: { severity: critical }
+        labels: { severity: critical, scope: admin }
         annotations:
           summary: "Storage backend {{ $labels.storage }} is DOWN"
-          description: "Writes are being failed over to the fallback storage."
+          description: "Writes are automatically failing over to the configured fallback storage."
+
+      - alert: StorageCircuitOpen
+        expr: max by (storage) (filegrid_storage_circuit_state) == 2
+        for: 15s
+        labels: { severity: warning, scope: admin }
+        annotations:
+          summary: "Circuit breaker OPEN on {{ $labels.storage }}"
+          description: "Requests to {{ $labels.storage }} are failing fast to fallback storage without waiting for timeouts."
+
+      - alert: PendingFailbackBacklog
+        expr: sum(filegrid_failback_pending_files) > 0
+        for: 1m
+        labels: { severity: info, scope: admin }
+        annotations:
+          summary: "{{ $value }} file(s) awaiting automatic failback reconciliation"
+          description: "Files stored on fallback backends will automatically stream back to primary storage once healthy."
 
       - alert: MeterReadingErrors
         expr: sum(rate(filegrid_operation_duration_seconds_count{category="METER_READINGS",operation="ingest",status="error"}[1m])) > 0
         for: 0s
-        labels: { severity: critical }
+        labels: { severity: critical, scope: admin }
         annotations:
           summary: "Meter readings are failing — billing data at risk"
 
       - alert: MeterDuplicateSpike
         expr: sum(rate(filegrid_meter_duplicates_total[1m])) * 60 > 30
         for: 30s
-        labels: { severity: warning }
+        labels: { severity: warning, scope: admin }
         annotations:
-          summary: "Duplicate meter submissions spiking (blocked by idempotency)"
+          summary: "Duplicate meter submissions spiking (blocked by idempotency ledger)"
 
       - alert: FaultRecordsSlow
         expr: |
@@ -32,13 +48,45 @@ groups:
             sum by (le) (rate(filegrid_operation_duration_seconds_bucket{category="FAULT_RECORDS",operation="ingest"}[5m]))
           ) > 2
         for: 1m
-        labels: { severity: warning }
+        labels: { severity: warning, scope: admin }
         annotations:
           summary: "FAULT_RECORDS p95 ingest latency above 2s — dispatch availability at risk"
 
       - alert: IntegrityFailure
-        expr: sum(increase(filegrid_integrity_failures_total[5m])) > 0
+        expr: sum(increase(filegrid_integrity_failures_total[5m])) > 0 or sum(filegrid_files_corrupted) > 0
         for: 0s
-        labels: { severity: critical }
+        labels: { severity: critical, scope: admin }
         annotations:
-          summary: "Integrity verification failed — tampered or corrupted file detected"
+          summary: "Cryptographic integrity verification failed — tampered or corrupted file quarantined"
+
+      - alert: StagingDiskSpaceLow
+        expr: min(filegrid_disk_free_ratio{volume="staging"}) < 0.15
+        for: 1m
+        labels: { severity: warning, scope: admin }
+        annotations:
+          summary: "Upload staging & storage volume free space below 15%"
+
+  - name: filegrid-smart-grid
+    rules:
+      - alert: GridVoltageViolationEN50160
+        expr: (max by (region) (filegrid_grid_region_undervoltage_5m) + max by (region) (filegrid_grid_region_overvoltage_5m)) >= 5
+        for: 30s
+        labels: { severity: warning, scope: dispatch }
+        annotations:
+          summary: "{{ $labels.region }}: EN 50160 voltage violations (<207V or >253V)"
+          description: "{{ $value }} readings in {{ $labels.region }} over the last 5m are outside 230V ±10%."
+
+      - alert: GridPhaseOvercurrent
+        expr: max by (region) (filegrid_grid_region_overcurrent_5m) >= 3
+        for: 30s
+        labels: { severity: critical, scope: dispatch }
+        annotations:
+          summary: "{{ $labels.region }}: Abnormal phase current (> 40A)"
+          description: "{{ $value }} readings in {{ $labels.region }} reported peak current > 40A in the last 5m."
+
+      - alert: GridMeterTamperDetected
+        expr: sum by (region) (increase(filegrid_grid_anomalies_total{reason="TAMPER_DETECTED"}[15m])) >= 2
+        for: 0s
+        labels: { severity: warning, scope: dispatch }
+        annotations:
+          summary: "{{ $labels.region }}: Smart meters reporting TAMPER_DETECTED"

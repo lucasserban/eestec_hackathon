@@ -1,18 +1,18 @@
 {
   "uid": "filegrid-overview",
-  "title": "FileGrid PPC \u2014 Operations",
+  "title": "1. FileGrid PPC \u2014 Platform, Failover & Chaos Demo",
   "tags": [
     "filegrid",
     "ppc"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 3,
   "editable": false,
   "graphTooltip": 1,
   "refresh": "5s",
   "time": {
-    "from": "now-30m",
+    "from": "now-15m",
     "to": "now"
   },
   "templating": {
@@ -26,10 +26,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(filegrid_operation_duration_seconds_count{operation=\"ingest\"}, category)",
+          "query": "label_values(filegrid_files_stored, category)",
           "refId": "category"
         },
-        "definition": "label_values(filegrid_operation_duration_seconds_count{operation=\"ingest\"}, category)",
+        "definition": "label_values(filegrid_files_stored, category)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -55,10 +55,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(filegrid_operation_duration_seconds_count{operation=\"write\"}, storage)",
+          "query": "label_values(filegrid_storage_up, storage)",
           "refId": "storage"
         },
-        "definition": "label_values(filegrid_operation_duration_seconds_count{operation=\"write\"}, storage)",
+        "definition": "label_values(filegrid_storage_up, storage)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -78,14 +78,81 @@
     ]
   },
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "name": "Failover Events",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "orange",
+        "expr": "sum by (category, from, to) (increase(filegrid_failover_total[1m])) > 0",
+        "titleFormat": "Failover: {{category}}",
+        "textFormat": "{{from}} \u2192 {{to}}"
+      },
+      {
+        "name": "Chaos Storage Outage",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "expr": "max by (storage) (filegrid_storage_chaos_outage) > 0",
+        "titleFormat": "Chaos Outage: {{storage}}",
+        "textFormat": "Simulated outage active on {{storage}}"
+      },
+      {
+        "name": "10\u00d7 Storm Regime",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "purple",
+        "expr": "max by (stream) (filegrid_simulator_regime) == 2",
+        "titleFormat": "10\u00d7 STORM ({{stream}})",
+        "textFormat": "Simulator running in 10\u00d7 storm mode"
+      }
+    ]
   },
-  "links": [],
+  "links": [
+    {
+      "title": "\u2190 Back to FileGrid App",
+      "type": "link",
+      "url": "/#observability",
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "Return to FileGrid PPC UI"
+    },
+    {
+      "title": "1. Platform, Failover & Chaos Demo",
+      "type": "link",
+      "url": "/grafana/d/filegrid-overview/filegrid-ppc-operations",
+      "icon": "bolt",
+      "targetBlank": false,
+      "keepTime": true,
+      "includeVars": true
+    },
+    {
+      "title": "2. Smart Grid & EN 50160 (Dispatch)",
+      "type": "link",
+      "url": "/grafana/d/filegrid-grid/filegrid-ppc-smart-grid",
+      "icon": "gf-layout-simple",
+      "targetBlank": false,
+      "keepTime": true,
+      "includeVars": true
+    }
+  ],
   "panels": [
     {
       "id": 1,
       "type": "row",
-      "title": "Health & business guarantees",
+      "title": "Live Demo Guarantees \u2014 Scalability \u00b7 Storage Resilience \u00b7 Idempotency \u00b7 Integrity",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -98,8 +165,8 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "API instances",
-      "description": "Replicas being scraped. Scale with --scale filegrid-api=N.",
+      "title": "API Replicas",
+      "description": "Horizontal scale (--scale filegrid-api=N)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -107,7 +174,7 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 3,
+        "w": 2,
         "h": 4
       },
       "fieldConfig": {
@@ -138,7 +205,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center"
       },
@@ -159,16 +226,16 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Storage backends",
+      "title": "Storage Health",
       "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 3,
+        "x": 2,
         "y": 1,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "fieldConfig": {
@@ -217,7 +284,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value_and_name",
         "justifyMode": "center"
       },
@@ -238,16 +305,190 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Ingest files/s",
+      "title": "Circuit Breakers",
       "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 9,
+        "x": 7,
         "y": 1,
-        "w": 3,
+        "w": 5,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "CLOSED",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "HALF",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "OPEN",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (storage) (filegrid_storage_circuit_state)",
+          "legendFormat": "{{storage}}",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Simulator Regime",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFF",
+                  "color": "semi-dark-blue"
+                },
+                "1": {
+                  "text": "NORMAL",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "STORM 10\u00d7",
+                  "color": "purple"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "semi-dark-blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "purple",
+                "value": 2
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (stream) (filegrid_simulator_regime)",
+          "legendFormat": "{{stream}}",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Throughput",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 2,
         "h": 4
       },
       "fieldConfig": {
@@ -278,7 +519,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center"
       },
@@ -297,83 +538,18 @@
       ]
     },
     {
-      "id": 5,
+      "id": 7,
       "type": "stat",
-      "title": "Ingest error rate",
-      "description": "",
+      "title": "Duplicates Blocked",
+      "description": "Exactly-once idempotency ledger",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 18,
         "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1e-07
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "(sum(rate(filegrid_operation_duration_seconds_count{operation=\"ingest\",status=\"error\"}[5m])) or vector(0)) / clamp_min(sum(rate(filegrid_operation_duration_seconds_count{operation=\"ingest\"}[5m])), 1e-9)",
-          "legendFormat": "",
-          "refId": "A",
-          "range": false,
-          "instant": true
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "type": "stat",
-      "title": "Duplicates blocked (1h)",
-      "description": "Meter retries rejected by the idempotency ledger. None were persisted.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 15,
-        "y": 1,
-        "w": 3,
+        "w": 2,
         "h": 4
       },
       "fieldConfig": {
@@ -404,7 +580,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center"
       },
@@ -423,18 +599,18 @@
       ]
     },
     {
-      "id": 7,
+      "id": 8,
       "type": "stat",
-      "title": "Failovers (1h)",
-      "description": "",
+      "title": "Pending Failback",
+      "description": "Files on fallback storage waiting to auto-migrate back to primary",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 1,
-        "w": 3,
+        "w": 2,
         "h": 4
       },
       "fieldConfig": {
@@ -469,7 +645,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center"
       },
@@ -479,7 +655,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(filegrid_failover_total[1h])) or vector(0)",
+          "expr": "sum(filegrid_failback_pending_files) or vector(0)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -488,18 +664,18 @@
       ]
     },
     {
-      "id": 8,
+      "id": 9,
       "type": "stat",
-      "title": "Integrity failures (24h)",
-      "description": "",
+      "title": "Tamper / Corrupted",
+      "description": "SHA-256 / AES-GCM tamper detections",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 21,
+        "x": 22,
         "y": 1,
-        "w": 3,
+        "w": 2,
         "h": 4
       },
       "fieldConfig": {
@@ -534,7 +710,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center"
       },
@@ -544,7 +720,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(filegrid_integrity_failures_total[24h])) or vector(0)",
+          "expr": "(sum(filegrid_files_corrupted) or vector(0)) + (sum(increase(filegrid_integrity_failures_total[1h])) or vector(0))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -553,9 +729,9 @@
       ]
     },
     {
-      "id": 9,
+      "id": 10,
       "type": "row",
-      "title": "Latency per category (end-to-end ingest)",
+      "title": "1. Performance & Isolation Under 10\u00d7 Storm (Latency SLO \u00b7 Throughput \u00b7 Bulkheads)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -566,10 +742,10 @@
       "panels": []
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "timeseries",
-      "title": "Ingest latency p50 by category",
-      "description": "p50 of the full ingest path: receive \u2192 policy \u2192 encrypt \u2192 storage write \u2192 metadata commit.",
+      "title": "End-to-End Ingest Latency p95 by Category (2s FAULT_RECORDS SLO)",
+      "description": "Proves a 10\u00d7 meter storm does not breach the 2s FAULT_RECORDS dispatch SLO.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -585,15 +761,31 @@
           "unit": "s",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 8,
+            "fillOpacity": 12,
             "showPoints": "never",
             "stacking": {
               "mode": "none",
               "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
             }
           },
           "color": {
             "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
+            ]
           }
         },
         "overrides": []
@@ -601,68 +793,7 @@
       "options": {
         "legend": {
           "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.5, sum by (le, category) (rate(filegrid_operation_duration_seconds_bucket{operation=\"ingest\",category=~\"$category\"}[1m])))",
-          "legendFormat": "{{category}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Ingest latency p95 by category",
-      "description": "p95 of the full ingest path: receive \u2192 policy \u2192 encrypt \u2192 storage write \u2192 metadata commit.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 6,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
+          "placement": "bottom",
           "calcs": [
             "lastNotNull",
             "max"
@@ -680,7 +811,7 @@
             "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.95, sum by (le, category) (rate(filegrid_operation_duration_seconds_bucket{operation=\"ingest\",category=~\"$category\"}[1m])))",
-          "legendFormat": "{{category}}",
+          "legendFormat": "{{category}} p95",
           "refId": "A",
           "range": true,
           "instant": false
@@ -690,469 +821,16 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Ingest latency p99 by category",
-      "description": "p99 of the full ingest path: receive \u2192 policy \u2192 encrypt \u2192 storage write \u2192 metadata commit.",
+      "title": "Ingest Throughput (Files/s) & Blocked Duplicate Retries",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
+        "x": 8,
         "y": 6,
         "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.99, sum by (le, category) (rate(filegrid_operation_duration_seconds_bucket{operation=\"ingest\",category=~\"$category\"}[1m])))",
-          "legendFormat": "{{category}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 13,
-      "type": "row",
-      "title": "Latency per storage backend (raw storage I/O)",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 14,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 14,
-      "type": "timeseries",
-      "title": "Storage write latency p50",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 15,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.5, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"write\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "type": "timeseries",
-      "title": "Storage write latency p95",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 15,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"write\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Storage write latency p99",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 15,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.99, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"write\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 17,
-      "type": "timeseries",
-      "title": "Storage read latency p50",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 23,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.5, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"read\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 18,
-      "type": "timeseries",
-      "title": "Storage read latency p95",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 23,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"read\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 19,
-      "type": "timeseries",
-      "title": "Storage read latency p99",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 23,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.99, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"read\",storage=~\"$storage\"}[1m])))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 20,
-      "type": "row",
-      "title": "Throughput",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 31,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 21,
-      "type": "timeseries",
-      "title": "Files/s by category",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -1160,11 +838,14 @@
           "unit": "reqps",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 8,
+            "fillOpacity": 12,
             "showPoints": "never",
             "stacking": {
-              "mode": "normal",
+              "mode": "none",
               "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
             }
           },
           "color": {
@@ -1176,7 +857,7 @@
       "options": {
         "legend": {
           "displayMode": "table",
-          "placement": "right",
+          "placement": "bottom",
           "calcs": [
             "lastNotNull",
             "max"
@@ -1194,519 +875,7 @@
             "uid": "prometheus"
           },
           "expr": "sum by (category) (rate(filegrid_operation_duration_seconds_count{operation=\"ingest\",status=\"success\",category=~\"$category\"}[1m]))",
-          "legendFormat": "{{category}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 22,
-      "type": "timeseries",
-      "title": "Bytes/s by storage",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (storage, operation) (rate(filegrid_operation_bytes_total{storage=~\"$storage\"}[1m]))",
-          "legendFormat": "{{storage}} {{operation}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 23,
-      "type": "timeseries",
-      "title": "Files/s by storage (writes)",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (storage) (rate(filegrid_operation_duration_seconds_count{operation=\"write\",status=\"success\",storage=~\"$storage\"}[1m]))",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 24,
-      "type": "timeseries",
-      "title": "Requests/s per API instance (load balancing)",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (instance) (rate(http_server_requests_seconds_count[1m]))",
-          "legendFormat": "{{instance}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 25,
-      "type": "row",
-      "title": "Errors & resilience",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 48,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 26,
-      "type": "timeseries",
-      "title": "Error rate by category",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 49,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (category) (rate(filegrid_operation_duration_seconds_count{operation=\"ingest\",status=\"error\",category=~\"$category\"}[1m])) / clamp_min(sum by (category) (rate(filegrid_operation_duration_seconds_count{operation=\"ingest\",category=~\"$category\"}[1m])), 1e-9)",
-          "legendFormat": "{{category}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 27,
-      "type": "timeseries",
-      "title": "Error rate by storage",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 49,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (storage) (rate(filegrid_operation_duration_seconds_count{status=\"error\",operation=~\"write|read\",storage=~\"$storage\"}[1m])) / clamp_min(sum by (storage) (rate(filegrid_operation_duration_seconds_count{operation=~\"write|read\",storage=~\"$storage\"}[1m])), 1e-9)",
-          "legendFormat": "{{storage}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 28,
-      "type": "timeseries",
-      "title": "Failovers (primary \u2192 fallback)",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 49,
-        "w": 8,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (category, from, to) (increase(filegrid_failover_total[1m]))",
-          "legendFormat": "{{category}}: {{from}} \u2192 {{to}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 29,
-      "type": "timeseries",
-      "title": "Bulkhead in-flight per category",
-      "description": "Each category has its own executor (fault-executor, meter-executor, ...). A storm in one category queues only there.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 57,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (category) (filegrid_bulkhead_active)",
-          "legendFormat": "active {{category}}",
-          "refId": "A",
-          "range": true,
-          "instant": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (category) (filegrid_bulkhead_queue_depth)",
-          "legendFormat": "queued {{category}}",
-          "refId": "B",
-          "range": true,
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 30,
-      "type": "timeseries",
-      "title": "Bulkhead rejections & duplicate retries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 57,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (category) (rate(filegrid_bulkhead_rejected_total[1m]))",
-          "legendFormat": "rejected {{category}}",
+          "legendFormat": "{{category}} stored/s",
           "refId": "A",
           "range": true,
           "instant": false
@@ -1717,7 +886,7 @@
             "uid": "prometheus"
           },
           "expr": "sum(rate(filegrid_meter_duplicates_total[1m]))",
-          "legendFormat": "meter duplicates blocked",
+          "legendFormat": "duplicates blocked/s",
           "refId": "B",
           "range": true,
           "instant": false
@@ -1725,43 +894,116 @@
       ]
     },
     {
-      "id": 31,
+      "id": 13,
+      "type": "bargauge",
+      "title": "Bulkhead Queue & Thread Saturation % by Category",
+      "description": "Isolated thread pools: a 10\u00d7 storm in METER_READINGS never starves FAULT_RECORDS, CONNECTION_DOCS, or DRONE_VIDEOS.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 40
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "valueMode": "color",
+        "showUnfilled": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * (sum by (category) (filegrid_bulkhead_active{category=~\"$category\"} + filegrid_bulkhead_queue_depth{category=~\"$category\"})) / clamp_min(sum by (category) (filegrid_bulkhead_capacity{category=~\"$category\"}), 1)",
+          "legendFormat": "{{category}}",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 14,
       "type": "row",
-      "title": "Resources (constant memory under 1 GB uploads)",
+      "title": "2. Storage Outage, Auto-Failback & Constant-Memory 1 GB Streaming",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 14,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 32,
+      "id": 15,
       "type": "timeseries",
-      "title": "JVM heap used per instance",
-      "description": "Streaming I/O: heap stays flat while multi-GB files are uploaded/downloaded.",
+      "title": "Storage Backend Write Latency p95 & Health Probe (S3 \u00b7 FTP \u00b7 DB)",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 66,
-        "w": 12,
+        "y": 15,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "s",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 8,
+            "fillOpacity": 12,
             "showPoints": "never",
             "stacking": {
               "mode": "none",
               "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
             }
           },
           "color": {
@@ -1773,7 +1015,168 @@
       "options": {
         "legend": {
           "displayMode": "table",
-          "placement": "right",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, storage) (rate(filegrid_operation_duration_seconds_bucket{operation=\"write\",storage=~\"$storage\"}[1m])))",
+          "legendFormat": "write p95 {{storage}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg by (storage) (filegrid_storage_probe_latency_ms{storage=~\"$storage\"}) / 1000",
+          "legendFormat": "probe {{storage}}",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Live Failover (Primary \u2192 Fallback) & Auto-Failback Reconciliation",
+      "description": "Outage \u2192 writes fail over automatically. Recovery \u2192 FailbackService streams files back to primary and verifies SHA-256.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 15,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (category, from, to) (increase(filegrid_failover_total{category=~\"$category\"}[1m]))",
+          "legendFormat": "failover {{category}} ({{from}}\u2192{{to}})",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (category, from, to) (filegrid_failback_pending_files{category=~\"$category\"})",
+          "legendFormat": "pending failback {{category}} ({{from}}\u2192{{to}})",
+          "refId": "B",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (category, from, to) (increase(filegrid_failback_migrated_total{category=~\"$category\"}[1m]))",
+          "legendFormat": "auto-reconciled {{category}} ({{from}}\u2192{{to}})",
+          "refId": "C",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Constant-Memory Proof: JVM Heap per Replica (Flat Under 1 GB Uploads)",
+      "description": "64 KB streaming AES-256-GCM segments + unbuffered gateway keep RAM flat regardless of file size.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 15,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
           "calcs": [
             "lastNotNull",
             "max"
@@ -1791,69 +1194,19 @@
             "uid": "prometheus"
           },
           "expr": "sum by (instance) (jvm_memory_used_bytes{area=\"heap\"})",
-          "legendFormat": "{{instance}}",
+          "legendFormat": "heap used {{instance}}",
           "refId": "A",
           "range": true,
           "instant": false
-        }
-      ]
-    },
-    {
-      "id": 33,
-      "type": "timeseries",
-      "title": "CPU usage per instance",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 66,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
         },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "process_cpu_usage",
-          "legendFormat": "{{instance}}",
-          "refId": "A",
+          "expr": "sum by (instance) (jvm_memory_max_bytes{area=\"heap\"})",
+          "legendFormat": "heap limit {{instance}}",
+          "refId": "B",
           "range": true,
           "instant": false
         }

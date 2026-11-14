@@ -1,7 +1,11 @@
 package ro.ppc.filegrid.files;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ro.ppc.filegrid.alert.AlertService;
@@ -48,10 +52,18 @@ public class FailbackService {
     private final AlertService alerts;
     private final TraceRecorder trace;
     private final ClusterLock lock;
+    private final MeterRegistry registry;
 
     public FailbackService(FileRepository repo, FileService files, StorageGateway gateway,
                            StorageHealthMonitor health, AuditService audit, AlertService alerts,
                            TraceRecorder trace, ClusterLock lock) {
+        this(repo, files, gateway, health, audit, alerts, trace, lock, new SimpleMeterRegistry());
+    }
+
+    @Autowired
+    public FailbackService(FileRepository repo, FileService files, StorageGateway gateway,
+                           StorageHealthMonitor health, AuditService audit, AlertService alerts,
+                           TraceRecorder trace, ClusterLock lock, MeterRegistry registry) {
         this.repo = repo;
         this.files = files;
         this.gateway = gateway;
@@ -60,6 +72,7 @@ public class FailbackService {
         this.alerts = alerts;
         this.trace = trace;
         this.lock = lock;
+        this.registry = registry;
     }
 
     @Scheduled(fixedDelay = 5_000, initialDelay = 8_000)
@@ -93,11 +106,25 @@ public class FailbackService {
             if (migrateOne(f, from, target, actor)) {
                 migrated++;
                 migratedIds.add(f.id());
+                Counter.builder("filegrid.failback.migrated")
+                        .description("Files automatically migrated back from fallback to primary storage")
+                        .tag("category", f.category().name())
+                        .tag("from", from.name())
+                        .tag("to", target.name())
+                        .register(registry)
+                        .increment();
                 if (repo.countPendingFailback(f.category(), target, from) == 0) {
                     alerts.resolve("failover:" + f.category() + ":" + target + ":" + from);
                 }
             } else {
                 failed++;
+                Counter.builder("filegrid.failback.failed")
+                        .description("Failed automatic failback attempts")
+                        .tag("category", f.category().name())
+                        .tag("from", from.name())
+                        .tag("to", target.name())
+                        .register(registry)
+                        .increment();
             }
         }
         if (migrated > 0 || failed > 0) {

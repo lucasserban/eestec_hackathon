@@ -1,0 +1,212 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: filegrid-platform-slos
+    folder: FileGrid PPC
+    interval: 10s
+    rules:
+      - uid: fg_storage_down
+        title: Storage Backend Down
+        condition: C
+        for: 20s
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "A storage backend is DOWN — automatic failover is active"
+          description: "Writes are routed to fallback storage until the primary backend recovers."
+        labels:
+          severity: critical
+          scope: admin
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: min(filegrid_storage_up)
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+              refId: C
+
+      - uid: fg_integrity_failure
+        title: Cryptographic Integrity Failure
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "Tampered or corrupted file detected in storage"
+          description: "SHA-256 or AES-256-GCM verification failed; the corrupted file has been quarantined."
+        labels:
+          severity: critical
+          scope: admin
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: sum(increase(filegrid_integrity_failures_total[5m])) + sum(filegrid_files_corrupted)
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+              refId: C
+
+      - uid: fg_fault_p95_slo
+        title: Fault Records p95 Latency > 2s
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "FAULT_RECORDS p95 ingest latency exceeds 2s SLO"
+          description: "Dispatch availability for substation fault records is degraded."
+        labels:
+          severity: warning
+          scope: admin
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: histogram_quantile(0.95, sum by (le) (rate(filegrid_operation_duration_seconds_bucket{category="FAULT_RECORDS",operation="ingest"}[5m])))
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2]
+              refId: C
+
+  - orgId: 1
+    name: filegrid-smart-grid-en50160
+    folder: FileGrid PPC
+    interval: 10s
+    rules:
+      - uid: fg_grid_voltage_en50160
+        title: EN 50160 Regional Voltage Violations (<207V / >253V)
+        condition: C
+        for: 30s
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "Smart-meter voltage violations outside EN 50160 (230V ±10%)"
+          description: "At least 5 meter readings in the last 5m reported under-voltage (<207V) or over-voltage (>253V)."
+        labels:
+          severity: warning
+          scope: dispatch
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: max(filegrid_grid_region_undervoltage_5m + filegrid_grid_region_overvoltage_5m)
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gte
+                    params: [5]
+              refId: C
+
+      - uid: fg_grid_overcurrent
+        title: Grid Phase Overcurrent (> 40A)
+        condition: C
+        for: 30s
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "Smart meters reporting phase current > 40A"
+          description: "Possible feeder overload, short circuit, or illegal connection detected."
+        labels:
+          severity: critical
+          scope: dispatch
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: max(filegrid_grid_region_overcurrent_5m)
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gte
+                    params: [3]
+              refId: C
