@@ -266,7 +266,7 @@ function UploadPanel() {
   }
 
   return (
-    <div className="grid gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+    <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
       <Card title="Upload" info="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">

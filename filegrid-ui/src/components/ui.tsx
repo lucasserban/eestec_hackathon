@@ -20,7 +20,7 @@ export function Card({ title, subtitle, info, actions, children, className, body
   title?: ReactNode; subtitle?: ReactNode; info?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; pad?: boolean
 }) {
   return (
-    <section className={cx('rounded-2xl border border-line bg-card shadow-sm', className)}>
+    <section className={cx('min-w-0 rounded-2xl border border-line bg-card shadow-sm', className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5 md:px-6 md:py-4">
           <div className="min-w-0">

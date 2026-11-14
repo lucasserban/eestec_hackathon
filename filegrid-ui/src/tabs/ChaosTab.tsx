@@ -25,7 +25,7 @@ interface SimStatus {
 export function ChaosTab({ overview, onChanged }: { overview?: Overview; onChanged: () => void }) {
   return (
     <div className="space-y-6 md:space-y-8">
-      <div className="grid gap-5 md:gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-6 xl:grid-cols-2">
         <SimulatorCard onChanged={onChanged} />
         <LedgerCard />
         <OutageCard overview={overview} onChanged={onChanged} />

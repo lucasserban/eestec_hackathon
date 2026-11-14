@@ -59,7 +59,7 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
         <Stat label="Active alerts" value={num(overview?.activeAlerts.length ?? 0)} tone={(overview?.activeAlerts.length ?? 0) > 0 ? 'crit' : 'good'} />
       </div>
 
-      <div className="grid gap-5 md:gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-6 xl:grid-cols-2">
         <ChartFrame title={`Ingest latency ${pctl} by category`} subtitle="Full path: receive → policy → encrypt → storage → metadata commit"
                     legend={<Legend series={catSeries} />} table={<SeriesTable data={latData} series={catSeries} fmt={ms} />}>
           <TimeLines data={latData} series={catSeries} fmt={ms} />
@@ -102,7 +102,7 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
         </div>
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 xl:grid-cols-[1fr_1.2fr]">
         <div id="alerts-section" className="[&>section]:h-full">
           <AlertsCard onAlertTriggered={onAlertTriggered} />
         </div>
