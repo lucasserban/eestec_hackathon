@@ -20,9 +20,10 @@
 8. [Observability](#8-observability)
 9. [Statistics & interpretation](#9-statistics--interpretation)
 10. [API reference](#10-api-reference)
-11. [Development](#11-development)
-12. [Design decisions & trade-offs](#12-design-decisions--trade-offs)
-13. [Repository layout](#13-repository-layout)
+11. [Live demo & specification test suites](#11-live-demo--specification-test-suites)
+12. [Development](#12-development)
+13. [Design decisions & trade-offs](#13-design-decisions--trade-offs)
+14. [Repository layout](#14-repository-layout)
 
 ---
 
@@ -51,7 +52,10 @@ The certificate is issued by a CA generated at first start. Accept the browser w
 
 ```bash
 ./start.sh --scale 3             # 3 load-balanced API replicas (no code/config change)
-./scripts/smoke-test.sh          # end-to-end check of all guarantees (≈30 s)
+./scripts/smoke-test.sh          # quick end-to-end smoke check (≈30 s)
+./scripts/security-test.sh       # live security, RBAC, JWT, PII & tamper audit suite
+./scripts/speed-test.sh          # live concurrency, streaming throughput & S3/FTP/DB speed test
+./scripts/validate-spec.sh       # full FileGrid PPC.pdf §2.1–§5 compliance validator
 ./start.sh --down                # stop (data kept)       ./start.sh --reset   # stop + wipe volumes
 HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
 ```
@@ -398,7 +402,78 @@ curl -sk -H "Authorization: Bearer $T" $B/api/v1/files/<id>/verify
 
 ---
 
-## 11. Development
+## 11. Live demo & specification test suites
+
+Four automated shell test suites in `scripts/` verify the running stack end-to-end through the HTTPS gateway (`https://localhost`). Run any of them after `./start.sh`:
+
+```bash
+./scripts/smoke-test.sh          # fast end-to-end sanity check (~30 s)
+./scripts/security-test.sh       # comprehensive security, RBAC, encryption & tamper suite
+./scripts/speed-test.sh          # throughput, latency percentiles (p50/p95/p99) & storage benchmark
+./scripts/validate-spec.sh       # complete FileGrid PPC.pdf (§2.1, §3, §4, §5) compliance matrix
+```
+
+### 11.1 Security Test Suite (`./scripts/security-test.sh`)
+
+Validates every security requirement from **Section 4 (Security)** and **Section 7** of the architecture:
+
+| Step | What it tests | Expected result |
+|---|---|---|
+| **1. Transport & Gateway** | Plain HTTP (`:80`) redirect to HTTPS (`:443`), `Strict-Transport-Security` (HSTS), `X-Content-Type-Options: nosniff`, and end-to-end `X-Trace-Id` correlation propagation. | `301`/`308` redirect; security & trace headers present. |
+| **2. Authentication & JWT Integrity** | Unauthenticated calls to protected endpoints, bad login passwords, valid HS256 JWT issuance, forged middle-segment JWT payload (`{"sub":"attacker","roles":["ADMIN"]}`), and corrupted signature bytes. | All unauthenticated/forged requests rejected with `401 Unauthorized`. |
+| **3. Device `X-API-Key` Scoping** | Verifies smart-meter/field device key (`INGEST` role) can submit `METER_READINGS` and `FAULT_RECORDS`, but cannot upload `CONNECTION_DOCS` (PII) or read/modify `/files`, `/policies`, `/users`, `/alerts`, or `/audit`. | `201` on readings; `401` on invalid key; `403 Forbidden` on PII & admin/dispatch APIs. |
+| **4. Role-Based Access Control (RBAC)** | Automatically provisions ephemeral `FIELD` and `DISPATCH` users (cleaned up on exit) and verifies strict privilege separation: `FIELD` can upload faults/drone videos but is blocked (`403`) from `CONNECTION_DOCS`, alerts, analytics, and admin APIs; `DISPATCH` can upload `CONNECTION_DOCS`, manage/assign/resolve business alert tickets, and view Grid Intelligence, but is blocked (`403`) from policies, users, simulator, and chaos controls; disabling an account immediately blocks login (`401`). | Every role boundary enforced with `200`/`201` vs. `403`/`401`. |
+| **5. Download Ticket Scoping** | Requests a 2-minute single-file download ticket (`?access_token=`) and tests replaying it on `/api/v1/policies`, as a `Bearer` header on `/api/v1/files`, and on a different file's `/content` URL. | `200 OK` only on the target file's `/content`; `401`/`403` everywhere else. |
+| **6. PII Encryption at Rest & Policy Guardrails** | Uploads a `CONNECTION_DOCS` file with personal data (CNP/name/address), verifies `encrypted=true` and `originalSha256 != storedSha256`, and attempts `PUT /api/v1/policies/CONNECTION_DOCS` with `{"encryptionRequired":false}` and identical primary/fallback backends. | Stored encrypted with AES-256-GCM; policy downgrade rejected with `400 PII_REQUIRES_ENCRYPTION`. |
+| **7. Tamper Detection, Quarantine & Audit Chain** | Flips a byte directly in storage (`POST /api/v1/chaos/tamper/{id}`), runs `/verify`, attempts to download the tampered file, and runs `/api/v1/audit/verify-chain`. | `/verify` returns `valid=false` (`CORRUPTED`); download refused with `409 Conflict`; audit SHA-256 hash chain verified intact. |
+| **8. Network Isolation & Secret Hygiene** | Checks that `.env` is untracked by Git (`git ls-files .env`) and verifies that `postgres`, `blobstore-db`, `minio`, `ftp-server`, and `simulator` publish zero host ports. | Zero tracked secrets; zero exposed internal storage ports. |
+
+---
+
+### 11.2 Speed, Throughput & Latency Suite (`./scripts/speed-test.sh`)
+
+Measures live ingestion concurrency, deduplication speed, single-stream and chunked throughput (MB/s), and cross-storage latencies (`S3` vs `FTP` vs `DB`):
+
+```bash
+# Default run (120 concurrent meter readings @ 16 workers, 4 MB fault, 4 MB encrypted doc, 24 MB chunked drone video)
+./scripts/speed-test.sh
+
+# High-stress run (500 meter readings @ 32 workers, 100 MB drone video)
+METER_COUNT=500 CONCURRENCY=32 DRONE_MB=100 ./scripts/speed-test.sh
+```
+
+| Step | What it measures | Configurable env vars |
+|---|---|---|
+| **1. High-Concurrency Smart Meter Burst** | Fires `METER_COUNT` concurrent smart-meter readings across `CONCURRENCY` parallel workers; reports wall-clock time, throughput (`readings/s`), client-side `p50` / `p95` / `p99` latency (ms), and verifies 0 dropped readings. | `METER_COUNT` (default `120`), `CONCURRENCY` (default `16`) |
+| **2. Idempotent Duplicate Replay Speed** | Re-sends a batch of already-committed readings concurrently; measures deduplication fast-path throughput (`req/s`, `p50`/`p95` ms) and proves `duplicateReadingsPersisted = 0`. | Uses `CONCURRENCY` |
+| **3. `FAULT_RECORDS` Synchronous Speed** | Uploads and downloads a medium COMTRADE payload (`1–10 MB` spec range), reporting write latency/throughput (MB/s), read latency/throughput (MB/s), and SHA-256 match. | `FAULT_MB` (default `4`) |
+| **4. `CONNECTION_DOCS` AES-256-GCM Cipher Speed** | Uploads and downloads a connection document encrypted on the fly with streaming AES-256-GCM (`FGE1`), measuring encrypt+write and decrypt+read MB/s. | `DOC_MB` (default `4`) |
+| **5. `DRONE_VIDEOS` Resumable Chunked Streaming** | Splits a large video file into chunks, streams each chunk with `X-Chunk-Sha256` verification, assembles in constant heap memory, and streams back down; reports end-to-end write & read MB/s. | `DRONE_MB` (default `24`; set `100`+ for heavy demo) |
+| **6. Multi-Backend Storage Matrix (`S3` vs `FTP` vs `DB`)** | Triggers `/api/v1/benchmark/run` across `SMALL`, `MEDIUM`, and `LARGE` payloads on all 3 storage backends and prints a formatted comparison table of `Write p95`, `Read p95`, `Write MB/s`, and `Read MB/s`. | `RUN_BENCHMARK` (`1` default, `0` to skip) |
+
+---
+
+### 11.3 Full Specification Compliance Validator (`./scripts/validate-spec.sh`)
+
+Walks through `FileGrid PPC.pdf` section by section and prints a `[PASS]` / `[FAIL]` scorecard mapped directly to the specification:
+
+- **Section 2.1 — Data Categories & Critical Business Guarantees**:
+  - `2.1.1 Citiri contoare (METER_READINGS)`: 1–50 KB automated ingest, `201 Created` on first send, `200 OK` (`duplicate=true`, same `fileId`) on retry, and `duplicateReadingsPersisted = 0` in `/api/v1/meter-readings/integrity`.
+  - `2.1.2 Înregistrări de avarie (FAULT_RECORDS)`: 1–10 MB synchronous upload & immediate byte-identical dispatch download.
+  - `2.1.3 Documente de racordare (CONNECTION_DOCS)`: 0.1–10 MB mandatory AES-256-GCM encryption at rest (`originalSha256 != storedSha256`), transparent decryption on download, and per-file `UPLOAD` + `DOWNLOAD` audit log entries.
+  - `2.1.4 Video-uri inspecții dronă (DRONE_VIDEOS)`: Resumable chunked upload (`/uploads/init`, `PATCH /chunk`), rejection of corrupted chunks (`422 CHUNK_CHECKSUM_MISMATCH`), session resume state (`receivedChunks`), `/complete`, and byte-identical retrieval.
+- **Section 3 — Minimum Functional Requirements**:
+  - Verifies all 3 storage backends (`S3`, `FTP`, `DB`) are healthy and independent; switches routing policy live (`PUT /api/v1/policies/FAULT_RECORDS`) across `FTP`, `DB`, and `S3` without code changes or restarts; checks `./start.sh`, Web UI (`/`), and Smart Meter Simulator (`/api/v1/simulator/status`).
+- **Section 4 — Non-Functional Requirements**:
+  - **Scalability**: Verifies dedicated bulkheads for all 4 categories and Prometheus metrics (`/actuator/prometheus`).
+  - **Observability**: Verifies `p50`/`p95`/`p99` latency metrics (`/api/v1/metrics/summary`), distributed `X-Trace-Id` spans (`/api/v1/traces/{traceId}`), and Dispatch business alert creation, assessment, user/group assignment, and ticket resolution (`/api/v1/alerts/{id}/assign`).
+  - **Resilience**: Simulates an `FTP` outage (`PUT /api/v1/chaos/storage/FTP {"down":true}`), proves automatic failover to `DB` (`failover=true`), simulates storage corruption (`POST /api/v1/chaos/tamper/{id}`), and proves detection (`valid=false`) and quarantine (`409 Conflict` on download).
+- **Section 5 — Statistics & Data Interpretation (`/api/v1/analytics/summary`)**:
+  - Verifies **Q1** (`storageMatrix` + `recommendations`), **Q2** (`peakComparison` Normal vs. Storm & bulkhead `isolation`), and **Q3** (`grid` regional anomalies, EN 50160 voltage violations, `hourlyProfile`, `faultsByRegion`, and `topMeters`).
+
+---
+
+## 12. Development
 
 | Part | Commands |
 |---|---|
@@ -419,7 +494,7 @@ Configuration lives in `filegrid-api/src/main/resources/application.yml`:
 
 ---
 
-## 12. Design decisions & trade-offs
+## 13. Design decisions & trade-offs
 
 - **Separate `blobstore-db` from the metadata DB.** If the DB *storage backend* were FileGrid's own database, its outage would stop every category. Two instances keep "a storage goes down" independent from "FileGrid goes down".
 - **`pgsty/minio` image.** Upstream `minio/minio` images are no longer pullable anonymously. `pgsty/minio` is the community-maintained build of the same server (same CLI, env vars and S3 API), pinned to a release tag. Any S3-compatible server works: only `S3_ENDPOINT` changes.
@@ -439,7 +514,7 @@ Configuration lives in `filegrid-api/src/main/resources/application.yml`:
 
 ---
 
-## 13. Repository layout
+## 14. Repository layout
 
 ```
 start.sh                       single-command startup (secrets, build, health wait)
@@ -461,5 +536,5 @@ filegrid-api/                  Spring Boot service
 filegrid-ui/                   React dashboard (5 tabs)
 simulator/                     smart meter + fault device simulator
 observability/                 Prometheus config + alert rules, Grafana provisioning + dashboard
-scripts/                       smoke-test.sh, tamper-in-storage.sh
+scripts/                       smoke-test.sh, security-test.sh, speed-test.sh, validate-spec.sh, tamper-in-storage.sh
 ```
