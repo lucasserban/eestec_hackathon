@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, canViewObservability, currentRole, currentUser, errorMessage, getToken, isField, setToken, type AppRole } from './api'
+import { api, canManageAlerts, currentRole, currentUser, errorMessage, getToken, isField, setToken, type AppRole } from './api'
 import { usePoll } from './hooks'
 import type { Alert, Overview } from './types'
 import { REGIONS } from './types'
@@ -7,17 +7,19 @@ import { Badge, Button, ErrorNote, Field, Modal, cx, inputClass } from './compon
 import { Icon, type IconName } from './components/icons'
 import { ago } from './format'
 import { FilesTab } from './tabs/FilesTab'
+import { AlertsTab } from './tabs/AlertsTab'
 import { PoliciesTab } from './tabs/PoliciesTab'
 import { ObservabilityTab } from './tabs/ObservabilityTab'
 import { IntelligenceTab } from './tabs/IntelligenceTab'
 import { ChaosTab } from './tabs/ChaosTab'
 import { UsersTab } from './tabs/UsersTab'
 
-type TabId = 'files' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
+type TabId = 'files' | 'alerts' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
 
 const ALL_TABS: { id: TabId; label: string; icon: IconName; roles: AppRole[] }[] = [
   { id: 'files', label: 'Files & Upload', icon: 'file', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
-  { id: 'observability', label: 'Observability', icon: 'activity', roles: ['DISPATCH', 'ADMIN'] },
+  { id: 'alerts', label: 'Business Alerts', icon: 'alert', roles: ['DISPATCH'] },
+  { id: 'observability', label: 'Observability', icon: 'activity', roles: ['ADMIN'] },
   { id: 'intelligence', label: 'Business & Grid', icon: 'map', roles: ['DISPATCH', 'ADMIN'] },
   { id: 'policies', label: 'Policies', icon: 'route', roles: ['ADMIN'] },
   { id: 'chaos', label: 'Demo & Chaos', icon: 'zap', roles: ['ADMIN'] },
@@ -101,7 +103,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [alertModal, setAlertModal] = useState(false)
   const overview = usePoll<Overview>('/api/v1/metrics/overview', 3000)
   const role = currentRole()
-  const canAlert = canViewObservability()
+  const canAlert = canManageAlerts()
 
   useEffect(() => {
     const onHash = () => setTab(readHash())
@@ -115,6 +117,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   }
 
   const ov = overview.data
+  const activeAlertCount = ov?.activeAlerts.length ?? 0
   const roleTone = role === 'ADMIN' ? 'warn' : role === 'DISPATCH' ? 'accent' : 'good'
   return (
     <div className="min-h-full">
@@ -143,7 +146,13 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             <button key={t.id} type="button" onClick={() => go(t.id)} aria-current={tab === t.id ? 'page' : undefined}
                     className={cx('inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-sm font-medium transition-colors',
                       tab === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}>
-              <Icon name={t.icon} size={16} /> {t.label}
+              <Icon name={t.icon} size={16} />
+              <span>{t.label}</span>
+              {t.id === 'alerts' && activeAlertCount > 0 && (
+                <span className="rounded-full bg-crit/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#ff8f8f]">
+                  {activeAlertCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -152,17 +161,18 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       {!isField() && (
         <AlertToast
           alerts={ov?.activeAlerts ?? []}
+          actionLabel={role === 'DISPATCH' ? 'Open in Business Alerts →' : 'Open in Observability →'}
           onOpen={() => {
-            go('observability')
-            setTimeout(() => document.getElementById('alerts-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+            go(role === 'DISPATCH' ? 'alerts' : 'observability')
           }}
         />
       )}
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 md:px-14 md:py-10 lg:px-20">
         {tab === 'files' && <FilesTab />}
+        {tab === 'alerts' && <AlertsTab overview={ov} onChanged={overview.refresh} />}
         {tab === 'policies' && <PoliciesTab overview={ov} onChanged={overview.refresh} />}
-        {tab === 'observability' && <ObservabilityTab overview={ov} onAlertTriggered={overview.refresh} />}
+        {tab === 'observability' && <ObservabilityTab overview={ov} />}
         {tab === 'intelligence' && <IntelligenceTab />}
         {tab === 'chaos' && <ChaosTab overview={ov} onChanged={overview.refresh} />}
         {tab === 'users' && <UsersTab />}
@@ -255,7 +265,7 @@ export function ManualAlertModal({ open, onClose, onCreated }: { open: boolean; 
   )
 }
 
-function AlertToast({ alerts, onOpen }: { alerts: Alert[]; onOpen: () => void }) {
+function AlertToast({ alerts, actionLabel, onOpen }: { alerts: Alert[]; actionLabel: string; onOpen: () => void }) {
   const seenRef = useRef<Set<string>>(new Set())
   const [current, setCurrent] = useState<Alert | null>(null)
   const [visible, setVisible] = useState(false)
@@ -334,7 +344,7 @@ function AlertToast({ alerts, onOpen }: { alerts: Alert[]; onOpen: () => void })
       <div className="mt-1.5 truncate text-xs font-semibold text-ink">{current.title}</div>
       <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-2">{current.message}</p>
       <div className="mt-1.5 flex items-center justify-between text-[10px] font-medium text-accent">
-        <span>Open in Observability →</span>
+        <span>{actionLabel}</span>
       </div>
     </div>
   )

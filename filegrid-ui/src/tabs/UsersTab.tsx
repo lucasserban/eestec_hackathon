@@ -14,8 +14,8 @@ interface UserRow {
 
 const ROLE_DESCRIPTION: Record<string, string> = {
   FIELD: 'Field crew (Mobile UI): easy upload for Fault Records & Drone Videos only. No Observability access.',
-  DISPATCH: 'Dispatch operator: priority access to all stored files, Observability, Business & Grid, and manual alerts.',
-  ADMIN: 'Administrator: full access to everything (Policies, Chaos, Simulator, Users & role management).',
+  DISPATCH: 'Dispatch operator: priority access to all stored files, Business Alerts & ticket resolution (assigning tasks to users/groups), and Business & Grid.',
+  ADMIN: 'Administrator: full access to everything (Observability, Policies, Chaos, Simulator, Users & role management).',
 }
 
 export function UsersTab() {
@@ -107,7 +107,7 @@ export function UsersTab() {
                     )}
                   </Td>
                   <Td className="text-[11px] text-ink-3">
-                    {normRole === 'ADMIN' ? 'All tabs + Users & Policies' : normRole === 'DISPATCH' ? 'Files + Observability + Grid + Manual Alerts' : 'Mobile Upload (Faults & Drone Videos)'}
+                    {normRole === 'ADMIN' ? 'All tabs + Observability + Users & Policies' : normRole === 'DISPATCH' ? 'Files + Business Alerts & Tickets + Grid' : 'Mobile Upload (Faults & Drone Videos)'}
                   </Td>
                   <Td><Badge tone={u.enabled ? 'good' : 'crit'}>{u.enabled ? 'active' : 'disabled'}</Badge></Td>
                   <Td>{ago(u.createdAt)} · {u.createdBy}</Td>

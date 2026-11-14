@@ -47,7 +47,8 @@ public class AlertService {
                     VALUES (?, ?, ?, ?, ?, ?::jsonb)
                     ON CONFLICT (dedupe_key) WHERE resolved_at IS NULL
                     DO UPDATE SET last_seen = now(), occurrences = alerts.occurrences + 1,
-                                  message = EXCLUDED.message, details = EXCLUDED.details,
+                                  message = EXCLUDED.message,
+                                  details = COALESCE(alerts.details, '{}'::jsonb) || EXCLUDED.details,
                                   severity = EXCLUDED.severity, title = EXCLUDED.title
                     RETURNING id, (xmax = 0) AS inserted""",
                     dedupeKey, rule, severity.name(), title, message, json);
@@ -116,19 +117,50 @@ public class AlertService {
         return jdbc.update("UPDATE alerts SET acknowledged_by = ?, acknowledged_at = now() WHERE id = ?", actor, id) > 0;
     }
 
+    /** Assess and assign an alert ticket without resolving it yet. */
+    public boolean assign(long id, String actor, Map<String, Object> detailsPatch) {
+        try {
+            String patchJson = mapper.writeValueAsString(detailsPatch == null ? Map.of() : detailsPatch);
+            return jdbc.update("""
+                    UPDATE alerts
+                    SET acknowledged_by = COALESCE(acknowledged_by, ?),
+                        acknowledged_at = COALESCE(acknowledged_at, now()),
+                        details = COALESCE(details, '{}'::jsonb) || ?::jsonb
+                    WHERE id = ?""", actor, patchJson, id) > 0;
+        } catch (Exception e) {
+            log.warn("Could not assign alert {}: {}", id, e.getMessage());
+            return false;
+        }
+    }
+
     /** Acknowledge + resolve (operator confirms the condition is handled). */
     public boolean close(long id, String actor) {
+        return close(id, actor, Map.of(), null);
+    }
+
+    /** Acknowledge + resolve with full dispatch ticket assessment & user/group assignment metadata. */
+    public boolean close(long id, String actor, Map<String, Object> detailsPatch, String resolutionSummary) {
+        String patchJson = "{}";
+        try {
+            patchJson = mapper.writeValueAsString(detailsPatch == null ? Map.of() : detailsPatch);
+        } catch (Exception ignored) {
+        }
         // prev captures whether the alert was still active, so only a real resolution is notified.
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 WITH prev AS (SELECT id, resolved_at IS NULL AS was_active FROM alerts WHERE id = ? FOR UPDATE)
                 UPDATE alerts a SET acknowledged_by = COALESCE(a.acknowledged_by, ?),
                                     acknowledged_at = COALESCE(a.acknowledged_at, now()),
-                                    resolved_at = COALESCE(a.resolved_at, now())
+                                    resolved_at = COALESCE(a.resolved_at, now()),
+                                    details = COALESCE(a.details, '{}'::jsonb) || ?::jsonb
                 FROM prev WHERE a.id = prev.id
-                RETURNING a.id, a.rule, a.severity, a.title, a.details::text AS details, prev.was_active""", id, actor);
+                RETURNING a.id, a.rule, a.severity, a.title, a.details::text AS details, prev.was_active""",
+                id, actor, patchJson);
         if (rows.isEmpty()) return false;
         if (Boolean.TRUE.equals(rows.get(0).get("was_active"))) {
-            notifyResolved(rows, "Resolved by " + actor + ".");
+            String msg = (resolutionSummary != null && !resolutionSummary.isBlank())
+                    ? resolutionSummary
+                    : "Resolved by " + actor + ".";
+            notifyResolved(rows, msg);
         }
         return true;
     }

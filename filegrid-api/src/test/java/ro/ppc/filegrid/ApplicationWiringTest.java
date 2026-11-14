@@ -187,6 +187,11 @@ class ApplicationWiringTest {
             int s = mvc.perform(get(path).header("Authorization", dispatch)).andReturn().getResponse().getStatus();
             assertThat(s).isNotIn(401, 403);
         }
+        // Dispatch can fetch assignable users & groups for ticket resolution
+        mvc.perform(get("/api/v1/alerts/assignees").header("Authorization", dispatch))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.users").isArray())
+                .andExpect(jsonPath("$.groups").isArray());
         // Dispatch can trigger manual alerts
         int postAlert = mvc.perform(post("/api/v1/alerts").header("Authorization", dispatch)
                         .contentType(MediaType.APPLICATION_JSON)

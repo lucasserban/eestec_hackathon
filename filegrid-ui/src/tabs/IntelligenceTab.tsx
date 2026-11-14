@@ -4,7 +4,7 @@ import { usePoll } from '../hooks'
 import type { Category, Storage } from '../types'
 import { CATEGORIES, REGIONS, STORAGES } from '../types'
 import { ms, num, pct } from '../format'
-import { Badge, Button, Card, CategoryTag, Empty, ErrorNote, STORAGE_COLOR, StorageTag, Td, Th, cx } from '../components/ui'
+import { Badge, Button, Card, CategoryTag, Empty, ErrorNote, STORAGE_COLOR, Segmented, StorageTag, Td, Th, cx } from '../components/ui'
 import { ChartFrame, EntityBars, Legend, SeriesTable, TimeLines, type SeriesDef } from '../components/charts'
 import { Icon } from '../components/icons'
 
@@ -56,17 +56,23 @@ interface Summary {
     faultsByRegion: Record<string, number>
     anomalyReasons: { region: string; reason: string; n: number }[]
     topMeters: { meter_id: string; region: string; readings: number; anomalies: number; undervoltage: number; min_voltage: number; avg_kwh: number }[]
-    hourlyProfile: { region: string; hour: number; avg_kwh: number; readings: number }[]
+    hourlyProfile: { region: string; hour: number; avg_kwh: number; avg_voltage?: number; min_voltage?: number; max_voltage?: number; anomalies?: number; voltage_violations?: number; readings: number }[]
     insights: string[]
   }
 }
 
 // Region colors: categorical slots 1–3 (validated all-pairs). Storages use slots 5–7.
 const REGION_SERIES: SeriesDef[] = REGIONS.map((r, i) => ({ key: r, label: r, color: `var(--series-${i + 1})` }))
+const REGION_COLOR: Record<string, string> = {
+  Muntenia: 'var(--series-1)',
+  Banat: 'var(--series-2)',
+  Dobrogea: 'var(--series-3)',
+}
 
 export function IntelligenceTab() {
   const summary = usePoll<Summary>('/api/v1/analytics/summary', 15000)
   const s = summary.data
+  const admin = isAdmin()
   return (
     <div className={cx('space-y-7 md:space-y-10 transition-opacity', summary.loading && s && 'opacity-90')}>
       <div className="flex flex-wrap items-center gap-3">
@@ -77,9 +83,9 @@ export function IntelligenceTab() {
       {summary.error && <ErrorNote>{summary.error}</ErrorNote>}
       {!s ? <Empty>Computing…</Empty> : (
         <>
-          <StorageSection s={s} onApplied={summary.refresh} />
-          <PeakSection s={s} />
-          <GridSection s={s} />
+          {admin && <StorageSection s={s} onApplied={summary.refresh} />}
+          <PeakSection s={s} sectionNumber={admin ? 2 : 1} />
+          <GridSection s={s} sectionNumber={admin ? 3 : 2} />
         </>
       )}
     </div>
@@ -181,13 +187,13 @@ function RecommendationCard({ r, onApplied }: { r: Recommendation; onApplied: ()
   )
 }
 
-function PeakSection({ s }: { s: Summary }) {
+function PeakSection({ s, sectionNumber }: { s: Summary; sectionNumber: number }) {
   const p = s.peakComparison
   const normal = p.regimes.NORMAL ?? {}
   const storm = p.regimes.STORM ?? {}
   return (
     <section className="space-y-4">
-      <SectionTitle n={2} title="How did the system behave on a storm day vs a normal day?" question="Each operation is tagged with the load regime active when it ran (simulator NORMAL vs STORM 10x)." />
+      <SectionTitle n={sectionNumber} title="How did the system behave on a storm day vs a normal day?" question="Each operation is tagged with the load regime active when it ran (simulator NORMAL vs STORM 10x)." />
       <Card title="Interpretation">
         <ul className="space-y-2">
           {p.insights.map((t, i) => (
@@ -231,19 +237,142 @@ function PeakSection({ s }: { s: Summary }) {
   )
 }
 
-function GridSection({ s }: { s: Summary }) {
+function GridSection({ s, sectionNumber }: { s: Summary; sectionNumber: number }) {
   const g = s.grid
+  const [voltageMode, setVoltageMode] = useState<'min' | 'avg' | 'hourly'>('min')
+  const [anomalyMode, setAnomalyMode] = useState<'rate' | 'undervoltage' | 'spikes' | 'causes'>('rate')
+
   const hourly = Array.from({ length: 24 }, (_, h) => {
     const row: Record<string, number> = { t: h }
     for (const r of g.hourlyProfile.filter((x) => x.hour === h)) row[r.region] = Number(r.avg_kwh)
     return row
   }).filter((r) => Object.keys(r).length > 1)
+
+  const hourlyVoltage = Array.from({ length: 24 }, (_, h) => {
+    const row: Record<string, number> = { t: h }
+    for (const r of g.hourlyProfile.filter((x) => x.hour === h)) {
+      if (r.avg_voltage !== undefined && r.avg_voltage !== null) {
+        row[r.region] = Number(r.avg_voltage)
+      }
+    }
+    return row
+  }).filter((r) => Object.keys(r).length > 1)
+
   const regionSeries = REGION_SERIES.filter((rs) => hourly.some((h) => h[rs.key] !== undefined))
+  const voltageSeries = REGION_SERIES.filter((rs) => hourlyVoltage.some((h) => h[rs.key] !== undefined))
   const severityOrder = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+  // Regional Voltage bars (Min vs Avg vs Max)
+  const voltageBars = REGIONS.map((region) => {
+    const r = g.regions.find((x) => x.region === region)
+    const val = r ? Number(voltageMode === 'min' ? r.min_voltage : r.avg_voltage) : null
+    return {
+      label: region,
+      value: val,
+      color: REGION_COLOR[region] ?? 'var(--series-1)',
+      note: r
+        ? `avg ${num(Number(r.avg_voltage), 1)} V · min ${num(Number(r.min_voltage), 1)} V · max ${num(Number(r.max_voltage), 1)} V · <207V: ${num(r.undervoltage)}`
+        : 'no readings',
+    }
+  })
+
+  // Regional Anomalies / Violations bars
+  const anomalyBars =
+    anomalyMode === 'causes'
+      ? g.anomalyReasons.slice(0, 6).map((ar) => ({
+          label: `${ar.region.slice(0, 3)}: ${ar.reason.replace(/_/g, ' ')}`,
+          value: Number(ar.n),
+          color: REGION_COLOR[ar.region] ?? 'var(--series-2)',
+          note: `${ar.region} · ${ar.reason} (${num(ar.n)} readings)`,
+        }))
+      : REGIONS.map((region) => {
+          const r = g.regions.find((x) => x.region === region)
+          const ratePct = r && r.readings ? (r.anomalies / r.readings) * 100 : null
+          const val = !r
+            ? null
+            : anomalyMode === 'rate'
+            ? ratePct
+            : anomalyMode === 'undervoltage'
+            ? Number(r.undervoltage)
+            : Number(r.consumption_spikes)
+          return {
+            label: region,
+            value: val,
+            color: REGION_COLOR[region] ?? 'var(--series-1)',
+            note: r
+              ? `${num(r.anomalies)} anomalies (${pct(r.readings ? r.anomalies / r.readings : 0, 2)}) · <207V: ${num(r.undervoltage)} · >253V: ${num(r.overvoltage)} · spikes: ${num(r.consumption_spikes)}`
+              : 'no readings',
+          }
+        })
+
+  const voltageTable = (
+    <table className="w-full text-xs">
+      <thead>
+        <tr>
+          <Th>Region</Th>
+          <Th right>Avg V</Th>
+          <Th right>Min V</Th>
+          <Th right>Max V</Th>
+          <Th right>&lt; 207 V</Th>
+          <Th right>&gt; 253 V</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {REGIONS.map((region) => {
+          const r = g.regions.find((x) => x.region === region)
+          return (
+            <tr key={region}>
+              <Td>{region}</Td>
+              <Td right>{r ? `${num(Number(r.avg_voltage), 1)} V` : '—'}</Td>
+              <Td right className={r && Number(r.min_voltage) < 207 ? 'text-warn font-semibold' : ''}>
+                {r ? `${num(Number(r.min_voltage), 1)} V` : '—'}
+              </Td>
+              <Td right className={r && Number(r.max_voltage) > 253 ? 'text-warn font-semibold' : ''}>
+                {r ? `${num(Number(r.max_voltage), 1)} V` : '—'}
+              </Td>
+              <Td right>{r ? num(r.undervoltage) : '—'}</Td>
+              <Td right>{r ? num(r.overvoltage) : '—'}</Td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+
+  const anomalyTable = (
+    <table className="w-full text-xs">
+      <thead>
+        <tr>
+          <Th>Region</Th>
+          <Th right>Readings</Th>
+          <Th right>Anomalies</Th>
+          <Th right>Rate</Th>
+          <Th right>&lt; 207 V</Th>
+          <Th right>Spikes (μ+3σ)</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {REGIONS.map((region) => {
+          const r = g.regions.find((x) => x.region === region)
+          const rate = r && r.readings ? r.anomalies / r.readings : 0
+          return (
+            <tr key={region}>
+              <Td>{region}</Td>
+              <Td right>{r ? num(r.readings) : '—'}</Td>
+              <Td right>{r ? num(r.anomalies) : '—'}</Td>
+              <Td right className={rate > 0.02 ? 'text-warn font-semibold' : ''}>{r ? pct(rate, 2) : '—'}</Td>
+              <Td right>{r ? num(r.undervoltage) : '—'}</Td>
+              <Td right>{r ? num(r.consumption_spikes) : '—'}</Td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
 
   return (
     <section className="space-y-4">
-      <SectionTitle n={3} title="What does the data say about the grid?" question="Consumption, anomalies and EN 50160 voltage violations from meter readings; fault hotspots from fault records." />
+      <SectionTitle n={sectionNumber} title="What does the data say about the grid?" question="Consumption, anomalies and EN 50160 voltage violations from meter readings; fault hotspots from fault records." />
       <Card title="Interpretation">
         <ul className="space-y-2">
           {g.insights.map((t, i) => (
@@ -272,6 +401,75 @@ function GridSection({ s }: { s: Summary }) {
           )
         })}
       </div>
+
+      {/* Regional Voltage & Anomalies Graphs (visible to both Admin and Dispatch) */}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <ChartFrame
+          title="Regional voltage stability (EN 50160: 207 V – 253 V)"
+          subtitle={
+            voltageMode === 'min'
+              ? 'Minimum recorded voltage per region (24 h) — values below 207 V breach EN 50160'
+              : voltageMode === 'avg'
+              ? 'Average recorded voltage per region (24 h) · nominal 230 V'
+              : 'Hourly average voltage profile per region (Europe/Bucharest)'
+          }
+          actions={
+            <Segmented<'min' | 'avg' | 'hourly'>
+              size="sm"
+              value={voltageMode}
+              onChange={setVoltageMode}
+              options={[
+                { value: 'min', label: 'Min V' },
+                { value: 'avg', label: 'Avg V' },
+                { value: 'hourly', label: 'Hourly V' },
+              ]}
+            />
+          }
+          legend={<Legend series={REGION_SERIES} kind={voltageMode === 'hourly' ? 'line' : 'rect'} />}
+          table={voltageTable}
+        >
+          {voltageMode === 'hourly' && hourlyVoltage.length > 0 ? (
+            <HourLines data={hourlyVoltage} series={voltageSeries} fmt={(v) => `${num(v, 1)} V`} yLabel="Voltage (V)" height={220} />
+          ) : (
+            <EntityBars rows={voltageBars} fmt={(v) => `${num(v, 1)} V`} height={220} />
+          )}
+        </ChartFrame>
+
+        <ChartFrame
+          title="Regional anomalies & EN 50160 violations (24 h)"
+          subtitle={
+            anomalyMode === 'rate'
+              ? 'Percentage of meter readings flagged with anomalies per region'
+              : anomalyMode === 'undervoltage'
+              ? 'Readings below 207 V (EN 50160 −10% limit) per region'
+              : anomalyMode === 'spikes'
+              ? 'Statistical consumption spikes (> μ + 3σ) per region'
+              : 'Top flagged anomaly causes by region (24 h)'
+          }
+          actions={
+            <Segmented<'rate' | 'undervoltage' | 'spikes' | 'causes'>
+              size="sm"
+              value={anomalyMode}
+              onChange={setAnomalyMode}
+              options={[
+                { value: 'rate', label: 'Rate %' },
+                { value: 'undervoltage', label: '< 207 V' },
+                { value: 'spikes', label: 'Spikes' },
+                { value: 'causes', label: 'By Cause' },
+              ]}
+            />
+          }
+          legend={<Legend series={REGION_SERIES} kind="rect" />}
+          table={anomalyTable}
+        >
+          <EntityBars
+            rows={anomalyBars}
+            fmt={(v) => (anomalyMode === 'rate' ? `${num(v, 2)}%` : num(v, 0))}
+            height={220}
+          />
+        </ChartFrame>
+      </div>
+
       <div className="grid gap-4 xl:grid-cols-2">
         <ChartFrame title="Average consumption per 15-min interval by hour of day" subtitle="kWh · Europe/Bucharest local time"
                     legend={<Legend series={regionSeries} />}
@@ -313,11 +511,13 @@ function GridSection({ s }: { s: Summary }) {
 }
 
 /** Hour-of-day profile reuses the time-series chart with an hour axis. */
-function HourLines({ data, series }: { data: Record<string, number>[]; series: SeriesDef[] }) {
+function HourLines({ data, series, fmt, yLabel = 'kWh per interval', height = 250 }: {
+  data: Record<string, number>[]; series: SeriesDef[]; fmt?: (v: number) => string; yLabel?: string; height?: number
+}) {
   // TimeLines expects epoch ms on t; map hours onto a synthetic day so ticks read 00:00…23:00.
   const base = new Date()
   base.setHours(0, 0, 0, 0)
   const mapped = data.map((d) => ({ ...d, t: base.getTime() + d.t * 3600_000 }))
-  return <TimeLines data={mapped} series={series} fmt={(v) => num(v, 2)} height={250} yLabel="kWh per interval" />
+  return <TimeLines data={mapped} series={series} fmt={fmt ?? ((v) => num(v, 2))} height={height} yLabel={yLabel} />
 }
 

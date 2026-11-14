@@ -135,9 +135,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/uploads/*").hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
                         // Dispatch & Admin: Observability, Business & Grid intelligence, and manual/active Alerts.
                         .requestMatchers(HttpMethod.GET, "/api/v1/metrics/summary", "/api/v1/metrics/timeseries",
-                                "/api/v1/analytics/**", "/api/v1/alerts", "/api/v1/traces").hasAnyRole("ADMIN", "DISPATCH")
+                                "/api/v1/analytics/**", "/api/v1/alerts", "/api/v1/alerts/**", "/api/v1/traces").hasAnyRole("ADMIN", "DISPATCH")
                         .requestMatchers(HttpMethod.POST, "/api/v1/alerts", "/api/v1/alerts/*/ack",
-                                "/api/v1/alerts/*/resolve", "/api/v1/files/reconcile").hasAnyRole("ADMIN", "DISPATCH")
+                                "/api/v1/alerts/*/assign", "/api/v1/alerts/*/resolve", "/api/v1/files/reconcile").hasAnyRole("ADMIN", "DISPATCH")
                         // Everything else (policies, chaos, simulator, benchmark, audit, users...) is admin-only.
                         .requestMatchers("/api/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
