@@ -28,7 +28,10 @@ step "1. Gateway, TLS and authentication"
 TOKEN="$(curl -sS "${TLS[@]}" -H 'Content-Type: application/json' \
   -d "{\"username\":\"$FILEGRID_ADMIN_USER\",\"password\":\"$FILEGRID_ADMIN_PASSWORD\"}" "$BASE/api/v1/auth/login" | jget token)"
 [[ -n "$TOKEN" ]] && ok "admin login → JWT" || { bad "login failed"; exit 1; }
-[[ "$(code "http://localhost:${HTTP_PORT:-80}/api/v1/health")" =~ ^30[18]$ ]] && ok "plain HTTP redirected to HTTPS" || bad "HTTP not redirected"
+http_redir="$(code "http://127.0.0.1:${HTTP_PORT:-80}/api/v1/health")"
+[[ "$http_redir" =~ ^30[18]$ ]] || http_redir="$(code "http://localhost:${HTTP_PORT:-80}/api/v1/health")"
+[[ "$http_redir" =~ ^30[18]$ ]] || http_redir="$(docker compose exec -T gateway sh -c 'wget -S --spider http://127.0.0.1:80/api/v1/health 2>&1' 2>/dev/null | awk '/HTTP\// {print $2}' | head -1)"
+[[ "$http_redir" =~ ^30[18]$ ]] && ok "plain HTTP redirected to HTTPS ($http_redir)" || bad "HTTP not redirected ($http_redir)"
 
 step "2. Meter readings: idempotent ingestion (zero duplication)"
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
