@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 
 BASE="https://localhost:${HTTPS_PORT:-443}"
-TLS=(-k); [[ -f filegrid-ca.crt ]] && TLS=(--cacert filegrid-ca.crt)
+TLS=(-k); [[ -f filegrid-ca.crt ]] && TLS=(--cacert filegrid-ca.crt --ssl-no-revoke)   # no OCSP/CRL for a local CA (Windows schannel insists)
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 
@@ -144,6 +144,7 @@ for target_st in FTP DB S3; do
   fb="DB"; [[ "$target_st" == "DB" ]] && fb="S3"
   api -X PUT -H 'Content-Type: application/json' \
     -d "{\"primaryStorage\":\"$target_st\",\"fallbackStorage\":\"$fb\"}" "$BASE/api/v1/policies/FAULT_RECORDS" >/dev/null
+  sleep 3   # every API replica caches routing policies for up to 2 s
   r_st="$(curl -sS "${TLS[@]}" -H "X-API-Key: $FILEGRID_API_KEY" \
     -F category=FAULT_RECORDS -F region=Muntenia -F severity=LOW -F "file=@$TMP/tiny.dat" "$BASE/api/v1/files" | jget storageBackend)"
   [[ "$r_st" == "$target_st" ]] \
