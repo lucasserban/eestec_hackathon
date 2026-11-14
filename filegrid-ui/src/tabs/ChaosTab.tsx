@@ -305,13 +305,13 @@ function BenchmarkCard() {
     }
   }
   return (
-    <Card title="Benchmark all storages" subtitle="Writes, reads back and deletes test files on S3, FTP and DB: 40 × 10 KB, 10 × 2 MB, 2 large"
-          actions={<>
+    <Card title="Benchmark all storages" info="Writes, reads back and deletes test files on S3, FTP and DB: 40 × 10 KB, 10 × 2 MB, 2 large"
+          actions={<div className="flex flex-nowrap items-center gap-2">
             <select className={cx(inputClass, 'h-8 w-auto')} value={large} onChange={(e) => setLarge(e.target.value)} aria-label="Large object size">
               <option value="32">large 32 MB</option><option value="64">large 64 MB</option><option value="128">large 128 MB</option><option value="256">large 256 MB</option>
             </select>
             <Button variant="primary" icon="zap" busy={busy || running} onClick={start}>{running ? 'Running…' : 'Run benchmark'}</Button>
-          </>}>
+          </div>}>
       <div className="space-y-3">
         {running && run && (
           <div className="space-y-1">
