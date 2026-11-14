@@ -129,19 +129,21 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             </div>
           </div>
           <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
-                  className="ml-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
+                  className="order-2 inline-flex h-9 w-9 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
             <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
           </button>
-          <div className="flex w-full flex-wrap items-center justify-end gap-3 md:ml-auto md:w-auto">
+          <div className="contents md:ml-auto md:flex md:items-center md:gap-3">
             {ov && !isField() && <span className="hidden font-mono text-xs text-ink-3 lg:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
-            {overview.error && <Badge tone="crit" icon="wifiOff">API unreachable</Badge>}
+            {overview.error && <span className="order-1 ml-auto md:order-none md:ml-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>}
             {canAlert && (
-              <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)}>
+              <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} className="hidden md:inline-flex">
                 Trigger Alert
               </Button>
             )}
-            <Badge tone={roleTone}>{currentUser()} · {role}</Badge>
-            <Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button>
+            <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0">
+              <Badge tone={roleTone}>{currentUser()} · {role}</Badge>
+            </span>
+            <Button variant="ghost" icon="logout" onClick={onLogout} className={cx('order-1', overview.error ? '' : 'ml-auto', 'md:order-none md:ml-0')}>Sign out</Button>
           </div>
         </div>
         <nav id="main-nav" className={cx('mx-auto max-w-6xl flex-col gap-1 px-4 pb-2 sm:px-8 md:flex md:flex-row md:justify-between md:gap-3 md:overflow-x-auto md:px-14 md:pb-0 lg:px-20', menuOpen ? 'flex' : 'hidden')} aria-label="Sections">
@@ -154,6 +156,11 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           ))}
         </nav>
       </header>
+
+      {canAlert && (
+        <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} aria-label="Trigger Alert"
+                className="fixed bottom-5 right-5 z-50 h-12! w-12! rounded-full! shadow-lg md:hidden" />
+      )}
 
       {!isField() && (
         <AlertToast
