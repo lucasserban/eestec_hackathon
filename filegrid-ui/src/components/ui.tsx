@@ -7,8 +7,8 @@ export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(' ')
 }
 
-export function Card({ title, subtitle, actions, children, className, pad = true }: {
-  title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean
+export function Card({ title, subtitle, actions, children, className, bodyClassName, pad = true }: {
+  title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; pad?: boolean
 }) {
   return (
     <section className={cx('rounded-2xl border border-line bg-card shadow-sm', className)}>
@@ -21,7 +21,7 @@ export function Card({ title, subtitle, actions, children, className, pad = true
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={pad ? 'p-4 md:p-6' : ''}>{children}</div>
+      <div className={cx(pad ? 'p-4 md:p-6' : '', bodyClassName)}>{children}</div>
     </section>
   )
 }
