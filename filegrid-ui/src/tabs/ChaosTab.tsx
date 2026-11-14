@@ -76,7 +76,7 @@ function SimulatorCard({ onChanged }: { onChanged: () => void }) {
   const after = dupResult?.ledgerAfter as Record<string, number> | undefined
 
   return (
-    <Card title="Smart-meter simulator" subtitle="Readings travel through the HTTPS gateway with an API key, exactly like field devices"
+    <Card title="Smart-meter simulator" subtitle="Sends readings through the gateway with an API key, like a real device"
           actions={sim.data && (sim.data.reachable ? <Badge tone="good" icon="checkCircle">connected</Badge> : <Badge tone="crit" icon="xCircle">unreachable</Badge>)}>
       <div className="space-y-4">
         <Field label="Meter readings">
@@ -104,7 +104,7 @@ function SimulatorCard({ onChanged }: { onChanged: () => void }) {
             </Field>
             <Button variant="primary" icon="copy" busy={busy === 'dup'} onClick={replay}>Send duplicate batch</Button>
           </div>
-          <p className="mt-2 text-[11px] text-ink-3">Re-sends readings FileGrid already confirmed, byte-for-byte (as a meter would after a lost ACK). Expected: all recognised, none stored again.</p>
+          <p className="mt-2 text-[11px] text-ink-3">Re-sends readings that were already acknowledged, as a meter would after a lost ACK. All should be flagged as duplicates and none stored again.</p>
           {replayInfo && (
             <div className="mt-3 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -133,7 +133,7 @@ function LedgerCard() {
   const ledger = usePoll<Record<string, number | string>>('/api/v1/meter-readings/integrity', 4000)
   const d = ledger.data
   return (
-    <Card title="Meter reading ledger — zero loss, zero duplication" subtitle="Live proof from the database (UNIQUE constraints + claim/commit ledger)">
+    <Card title="Meter reading ledger" subtitle="Live counts from the database">
       {!d ? <Empty>Loading…</Empty> : (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -144,7 +144,7 @@ function LedgerCard() {
             <Stat label="In-flight claims" value={num(Number(d.pending_claims))} />
             <Stat label="Readings w/o receipt" value={num(Number(d.readings_without_receipt))} tone={Number(d.readings_without_receipt) === 0 ? 'good' : 'crit'} />
           </div>
-          <p className="text-[11px] text-ink-3">{String(d.guarantee)}. A meter retry after a timeout returns the original receipt (HTTP 200, duplicate=true) instead of storing a second copy; a failed write releases the claim so the retry can succeed — nothing is lost.</p>
+          <p className="text-[11px] text-ink-3">{String(d.guarantee)}. A retry after a timeout gets the original receipt back instead of a second copy. A failed write releases its claim so the retry can go through.</p>
         </div>
       )}
     </Card>
@@ -164,7 +164,7 @@ function OutageCard({ overview, onChanged }: { overview?: Overview; onChanged: (
     }
   }
   return (
-    <Card title="Storage outage simulator" subtitle="Disable a backend (all replicas within 2 s). Writes fail over; other categories keep flowing.">
+    <Card title="Storage outage simulator" subtitle="Turn a backend off. Writes fail over to another storage.">
       <div className="space-y-3">
         {STORAGES.map((s) => {
           const snap = overview?.storages.find((x) => x.storage === s)
@@ -189,7 +189,7 @@ function OutageCard({ overview, onChanged }: { overview?: Overview; onChanged: (
         <ErrorNote>{error}</ErrorNote>
         <p className="text-[11px] leading-relaxed text-ink-3">
           For a real outage: <code className="font-mono">docker compose stop minio</code> (or <code className="font-mono">ftp-server</code>, <code className="font-mono">blobstore-db</code>).
-          Watch the header turn red, the STORAGE_DOWN alert fire, new files land on the fallback (marked “failover”), and files already confirmed elsewhere stay downloadable.
+          The header turns red, a STORAGE_DOWN alert fires, new files go to the fallback (marked “failover”), and files stored elsewhere stay downloadable.
         </p>
       </div>
     </Card>
@@ -234,7 +234,7 @@ function TamperCard() {
   }
 
   return (
-    <Card title="Tamper / corruption test" subtitle="Flip one byte directly inside the storage backend — FileGrid's metadata is not touched">
+    <Card title="Tamper test" subtitle="Changes one byte in the storage backend. The metadata is not touched.">
       <div className="space-y-3">
         <div className="grid grid-cols-[1fr_110px] gap-2">
           <Field label="Target file">
@@ -305,7 +305,7 @@ function BenchmarkCard() {
     }
   }
   return (
-    <Card title="Benchmark all storages" subtitle="Write + read-back + delete of synthetic payloads on S3, FTP and DB: 40 × 10 KB, 10 × 2 MB, 2 × large"
+    <Card title="Benchmark all storages" subtitle="Writes, reads back and deletes test files on S3, FTP and DB: 40 × 10 KB, 10 × 2 MB, 2 large"
           actions={<>
             <select className={cx(inputClass, 'h-8 w-auto')} value={large} onChange={(e) => setLarge(e.target.value)} aria-label="Large object size">
               <option value="32">large 32 MB</option><option value="64">large 64 MB</option><option value="128">large 128 MB</option><option value="256">large 256 MB</option>
@@ -337,7 +337,7 @@ function BenchmarkCard() {
               </tbody>
             </table>
           </div>
-        ) : !running && <Empty>No benchmark yet. Results feed the storage-suitability analysis (Business & Grid tab).</Empty>}
+        ) : !running && <Empty>No benchmark yet. Results are used in the Business & Grid tab.</Empty>}
         <ErrorNote>{error}</ErrorNote>
       </div>
     </Card>
@@ -360,14 +360,14 @@ function AuditChainCard() {
     }
   }
   return (
-    <Card title="Audit trail integrity" subtitle="Append-only table (DB trigger) + SHA-256 hash chain over every entry"
+    <Card title="Audit trail integrity" subtitle="Append-only table with a SHA-256 hash chain"
           actions={<Button variant="primary" icon="shieldCheck" busy={busy} onClick={check}>Verify hash chain</Button>}>
       {report ? (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge tone={report.valid ? 'good' : 'crit'} icon={report.valid ? 'shieldCheck' : 'shieldAlert'}>{report.valid ? 'CHAIN INTACT' : 'CHAIN BROKEN'}</Badge>
           <span className="text-ink-2">{num(report.entriesChecked)} entries recomputed — {report.message}</span>
         </div>
-      ) : <p className="text-xs text-ink-3">Recomputes SHA-256(previous hash | entry) for every audit row. Any edited or deleted row (even by a DBA) breaks the chain at that entry.</p>}
+      ) : <p className="text-xs text-ink-3">Recomputes the hash chain for every audit row. An edited or deleted row breaks the chain at that entry.</p>}
       <div className="mt-2"><ErrorNote>{error}</ErrorNote></div>
     </Card>
   )
