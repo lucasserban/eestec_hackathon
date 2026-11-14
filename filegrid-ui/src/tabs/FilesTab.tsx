@@ -22,14 +22,14 @@ export function FilesTab() {
   }
   if (role === 'DISPATCH') {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 md:space-y-8">
         <FileBrowser priorityMode />
         <UploadPanel />
       </div>
     )
   }
   return (
-    <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
+    <div className="space-y-6 md:space-y-8">
       <UploadPanel />
       <FileBrowser />
     </div>
@@ -236,7 +236,7 @@ function FieldMobileView() {
 
       <Card title="Active & Recent Field Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} in progress`}>
         {mgr.items.length === 0 ? <Empty>No field uploads yet. Tap one of the buttons above to start.</Empty> : (
-          <ul className="space-y-3">
+          <ul className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
             {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
           </ul>
         )}
@@ -266,7 +266,7 @@ function UploadPanel() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="grid gap-5 md:gap-7 lg:grid-cols-[1.15fr_0.85fr]">
       <Card title="Upload" subtitle="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -326,7 +326,7 @@ function UploadPanel() {
 
       <Card title="Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} active`}>
         {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
-          <ul className="space-y-3">
+          <ul className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
             {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
           </ul>
         )}
@@ -386,20 +386,68 @@ function UploadRow({ it }: { it: UploadItem }) {
   )
 }
 
+function buildPageItems(current1Based: number, totalPages: number): (number | 'ellipsis')[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1)
+  }
+  if (current1Based <= 4) {
+    return [1, 2, 3, 4, 5, 'ellipsis', totalPages]
+  }
+  if (current1Based >= totalPages - 3) {
+    return [1, 'ellipsis', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages]
+  }
+  return [1, 'ellipsis', current1Based - 1, current1Based, current1Based + 1, 'ellipsis', totalPages]
+}
+
 function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   const [category, setCategory] = useState('')
   const [storage, setStorage] = useState('')
   const [region, setRegion] = useState('')
   const [status, setStatus] = useState('')
+  const [q, setQ] = useState('')
+  const [dateFilter, setDateFilter] = useState('')
   const [page, setPage] = useState(0)
+  const [pageInput, setPageInput] = useState('')
   const [selected, setSelected] = useState<FileView | null>(null)
   const [verifyingId, setVerifyingId] = useState<string | null>(null)
-  const params = new URLSearchParams({ page: String(page), size: '20' })
+  const pageSize = 20
+  const params = new URLSearchParams({ page: String(page), size: String(pageSize) })
   if (category) params.set('category', category)
   if (storage) params.set('storage', storage)
   if (region) params.set('region', region)
   if (status) params.set('status', status)
+  if (q.trim()) params.set('q', q.trim())
   const files = usePoll<Page<FileView>>(`/api/v1/files?${params}`, 5000)
+  const stats = usePoll<{ matrix?: { category: string; storage: string; files: number }[] }>('/api/v1/files/stats', 5000)
+
+  const matrixTotal = (stats.data?.matrix ?? [])
+    .filter((r) => (category ? r.category === category : r.category !== 'METER_READINGS') && (!storage || r.storage === storage))
+    .reduce((sum, r) => sum + Number(r.files || 0), 0)
+
+  const computedTotalPages = files.data?.totalPages
+    ? Math.max(1, files.data.totalPages)
+    : !region && !status && !q.trim() && !dateFilter && matrixTotal > 0
+      ? Math.max(page + 1, Math.ceil(matrixTotal / pageSize))
+      : files.data?.hasMore
+        ? Math.max(page + 2, Math.ceil(matrixTotal / pageSize) || page + 2)
+        : page + 1
+
+  const pageItems = buildPageItems(page + 1, computedTotalPages)
+
+  const filteredItems = (files.data?.items ?? []).filter((f) => {
+    if (!dateFilter) return true
+    const localDate = new Date(f.createdAt).toLocaleDateString('en-CA')
+    return localDate === dateFilter || f.createdAt.startsWith(dateFilter)
+  })
+
+  const jumpToPage = (e: React.FormEvent) => {
+    e.preventDefault()
+    const num = Number(pageInput)
+    if (!Number.isFinite(num) || num < 1) return
+    const target = Math.min(computedTotalPages, Math.max(1, Math.floor(num)))
+    setPage(target - 1)
+    setPageInput('')
+  }
 
   const reset = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { fn(e.target.value); setPage(0) }
 
@@ -429,8 +477,24 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
       pad={false}
       actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-card-2 px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-card-2 px-4 py-3 md:px-6">
         <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>
+        <input
+          type="text"
+          className={cx(selectFilterClass, 'w-44 placeholder:text-ink-3')}
+          placeholder="Search file name…"
+          value={q}
+          onChange={reset(setQ)}
+          aria-label="Search by file name"
+        />
+        <input
+          type="date"
+          className={selectFilterClass}
+          value={dateFilter}
+          onChange={reset(setDateFilter)}
+          aria-label="Filter by date"
+          title="Filter by upload date"
+        />
         <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
           <option value="">All manual categories</option>
           {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
@@ -448,6 +512,23 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
           <option value="AVAILABLE">Available</option>
           <option value="CORRUPTED">Corrupted</option>
         </select>
+        {(q || dateFilter || category || storage || region || status) && (
+          <Button
+            variant="ghost"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => {
+              setQ('')
+              setDateFilter('')
+              setCategory('')
+              setStorage('')
+              setRegion('')
+              setStatus('')
+              setPage(0)
+            }}
+          >
+            Clear
+          </Button>
+        )}
       </div>
       {files.error && <div className="p-4"><ErrorNote>{files.error}</ErrorNote></div>}
       <div className={cx('overflow-x-auto transition-opacity', files.loading && files.data && 'opacity-80')}>
@@ -456,7 +537,7 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
             <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th><Th right>Quick Actions</Th></tr>
           </thead>
           <tbody>
-            {(files.data?.items ?? []).map((f) => (
+            {filteredItems.map((f) => (
               <tr key={f.id} className="cursor-pointer hover:bg-card-2" onClick={() => setSelected(f)}>
                 <Td className="max-w-[260px]">
                   <span className="flex items-center gap-1.5">
@@ -493,14 +574,49 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
             ))}
           </tbody>
         </table>
-        {files.data && files.data.items.length === 0 && <div className="p-4"><Empty>No files match these filters.</Empty></div>}
+        {files.data && filteredItems.length === 0 && <div className="p-4"><Empty>No files match these filters.</Empty></div>}
       </div>
-      <div className="flex items-center justify-between px-4 py-2.5 text-xs text-ink-3">
-        <span>Page {page + 1}</span>
-        <span className="flex gap-2">
-          <Button disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Previous</Button>
-          <Button disabled={!files.data?.hasMore} onClick={() => setPage((p) => p + 1)}>Next</Button>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-xs text-ink-3 md:px-6">
+        <span>
+          Page <strong className="text-ink">{page + 1}</strong> of <strong className="text-ink">{computedTotalPages}</strong>
         </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <form onSubmit={jumpToPage} className="mr-1 flex items-center gap-1.5">
+            <span className="text-[11px] text-ink-3">Go to page:</span>
+            <input
+              type="number"
+              min={1}
+              max={computedTotalPages}
+              placeholder={String(page + 1)}
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              className="h-8 w-16 rounded-md border border-edge bg-page px-2 text-center text-xs text-ink num focus:border-accent focus:outline-none"
+              aria-label="Go to page number"
+            />
+            <Button type="submit" className="h-8 px-2.5">Go</Button>
+          </form>
+          <Button disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Previous</Button>
+          {pageItems.map((item, idx) =>
+            item === 'ellipsis' ? (
+              <span key={`el-${idx}`} className="px-1.5 text-ink-3 select-none">…</span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setPage(item - 1)}
+                className={cx(
+                  'inline-flex h-8 min-w-[2rem] items-center justify-center rounded-md border px-2.5 text-xs font-medium transition-colors num',
+                  page + 1 === item
+                    ? 'border-accent bg-accent text-accent-ink font-semibold'
+                    : 'border-edge bg-card-2 text-ink-2 hover:bg-raise hover:text-ink'
+                )}
+              >
+                {item}
+              </button>
+            )
+          )}
+          <Button disabled={!files.data?.hasMore && page + 1 >= computedTotalPages} onClick={() => setPage((p) => p + 1)}>Next</Button>
+        </div>
       </div>
       <Modal open={selected !== null} onClose={() => setSelected(null)} title={selected?.originalName ?? ''} wide>
         {selected && <FileDetails file={selected} onChanged={() => files.refresh()} />}

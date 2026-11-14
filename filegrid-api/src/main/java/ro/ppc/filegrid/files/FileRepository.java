@@ -29,7 +29,7 @@ public class FileRepository {
     public record Filter(FileCategory category, StorageType storage, String region, String status, String q,
                          boolean includeMeterReadings, int page, int size) {}
 
-    public record Page(List<FileRecord.View> items, int page, int size, boolean hasMore) {}
+    public record Page(List<FileRecord.View> items, int page, int size, boolean hasMore, long total, int totalPages) {}
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -112,13 +112,17 @@ public class FileRepository {
             sql.append(" AND (original_name ILIKE ? OR id::text ILIKE ? OR trace_id ILIKE ? OR original_sha256 ILIKE ? OR attributes::text ILIKE ?)");
             for (int i = 0; i < 5; i++) args.add(like);
         }
+        String whereSql = sql.substring("SELECT ".length() + COLUMNS.length());
+        Long totalObj = jdbc.queryForObject("SELECT count(*) " + whereSql, Long.class, args.toArray());
+        long total = totalObj == null ? 0L : totalObj;
+        int totalPages = Math.max(1, (int) Math.ceil((double) total / f.size()));
         sql.append(" ORDER BY created_at DESC LIMIT ? OFFSET ?");
         args.add(f.size() + 1);
         args.add((long) f.page() * f.size());
         List<FileRecord> rows = jdbc.query(sql.toString(), rowMapper, args.toArray());
         boolean more = rows.size() > f.size();
         List<FileRecord.View> items = rows.stream().limit(f.size()).map(FileRecord::view).toList();
-        return new Page(items, f.page(), f.size(), more);
+        return new Page(items, f.page(), f.size(), more, total, totalPages);
     }
 
     public Map<String, Object> stats() {

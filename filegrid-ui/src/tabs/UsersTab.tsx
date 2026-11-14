@@ -52,7 +52,7 @@ export function UsersTab() {
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
+    <div className="grid gap-5 md:gap-7 lg:grid-cols-[360px_1fr]">
       <Card title="New user" subtitle="Only ADMIN can create users and assign roles (FIELD, DISPATCH, ADMIN).">
         <form onSubmit={create} className="space-y-3">
           <Field label="Username">

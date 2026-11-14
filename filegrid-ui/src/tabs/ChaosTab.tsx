@@ -24,12 +24,12 @@ interface SimStatus {
 
 export function ChaosTab({ overview, onChanged }: { overview?: Overview; onChanged: () => void }) {
   return (
-    <div className="space-y-5">
+    <div className="space-y-6 md:space-y-8">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-base font-semibold">Hackathon demo & chaos control</h1>
         <span className="text-xs text-ink-3">Prove every guarantee live: storms, duplicates, outages, tampering.</span>
       </div>
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-5 md:gap-6 xl:grid-cols-2">
         <SimulatorCard onChanged={onChanged} />
         <LedgerCard />
         <OutageCard overview={overview} onChanged={onChanged} />
