@@ -100,6 +100,10 @@ public class UploadService {
     public SessionView init(InitRequest req, Actor.RequestActor actor) {
         FileCategory c = FileCategory.parse(req.category());
         if (!c.manualUpload()) throw ApiException.badRequest("WRONG_ENDPOINT", "Meter readings use POST /api/v1/meter-readings");
+        if (actor.has("FIELD") && !actor.has("ADMIN") && !actor.has("DISPATCH")
+                && c != FileCategory.FAULT_RECORDS && c != FileCategory.DRONE_VIDEOS) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "FIELD role may only upload FAULT_RECORDS and DRONE_VIDEOS");
+        }
         if (req.totalSize() == null || req.totalSize() < 0) throw ApiException.badRequest("INVALID_SIZE", "totalSize is required");
         if (req.totalSize() > c.maxSizeBytes()) {
             throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "TOO_LARGE", c + " limit is " + c.maxSizeBytes() + " bytes");

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, errorMessage } from '../api'
+import { api, errorMessage, isAdmin } from '../api'
 import { usePoll } from '../hooks'
 import type { Category, Storage } from '../types'
 import { CATEGORIES, REGIONS, STORAGES } from '../types'
@@ -171,7 +171,7 @@ function RecommendationCard({ r, onApplied }: { r: Recommendation; onApplied: ()
             {r.suggestedFallback && <><span className="text-ink-3">fallback</span><StorageTag storage={r.suggestedFallback} /></>}
             <span className="text-ink-3">· current primary</span>
             {r.currentPrimary && <StorageTag storage={r.currentPrimary} />}
-            {r.verdict === 'CHANGE' && <Button className="ml-auto h-7" variant="primary" busy={busy} onClick={apply}>Apply in one click</Button>}
+            {r.verdict === 'CHANGE' && isAdmin() && <Button className="ml-auto h-7" variant="primary" busy={busy} onClick={apply}>Apply in one click</Button>}
           </div>
         )}
         <p className="text-xs leading-relaxed text-ink-2">{r.explanation}</p>

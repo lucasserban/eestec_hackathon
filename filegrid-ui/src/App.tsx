@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, currentUser, errorMessage, getToken, isAdmin, setToken } from './api'
+import { api, canViewObservability, currentRole, currentUser, errorMessage, getToken, isField, setToken, type AppRole } from './api'
 import { usePoll } from './hooks'
 import type { Alert, Overview } from './types'
-import { Badge, Button, ErrorNote, HealthPill, cx, inputClass } from './components/ui'
+import { REGIONS } from './types'
+import { Badge, Button, ErrorNote, Field, HealthPill, Modal, cx, inputClass } from './components/ui'
 import { Icon, type IconName } from './components/icons'
 import { ago } from './format'
 import { FilesTab } from './tabs/FilesTab'
@@ -14,19 +15,23 @@ import { UsersTab } from './tabs/UsersTab'
 
 type TabId = 'files' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
 
-const ALL_TABS: { id: TabId; label: string; icon: IconName; adminOnly?: boolean }[] = [
-  { id: 'files', label: 'Files & Upload', icon: 'file' },
-  { id: 'policies', label: 'Policies', icon: 'route', adminOnly: true },
-  { id: 'observability', label: 'Observability', icon: 'activity', adminOnly: true },
-  { id: 'intelligence', label: 'Business & Grid', icon: 'map', adminOnly: true },
-  { id: 'chaos', label: 'Demo & Chaos', icon: 'zap', adminOnly: true },
-  { id: 'users', label: 'Users', icon: 'lock', adminOnly: true },
+const ALL_TABS: { id: TabId; label: string; icon: IconName; roles: AppRole[] }[] = [
+  { id: 'files', label: 'Files & Upload', icon: 'file', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
+  { id: 'observability', label: 'Observability', icon: 'activity', roles: ['DISPATCH', 'ADMIN'] },
+  { id: 'intelligence', label: 'Business & Grid', icon: 'map', roles: ['DISPATCH', 'ADMIN'] },
+  { id: 'policies', label: 'Policies', icon: 'route', roles: ['ADMIN'] },
+  { id: 'chaos', label: 'Demo & Chaos', icon: 'zap', roles: ['ADMIN'] },
+  { id: 'users', label: 'Users & Roles', icon: 'lock', roles: ['ADMIN'] },
 ]
 
-/** Regular users only see the Files tab; admins see everything. The API enforces this too. */
+/** Filter visible tabs by role (FIELD, DISPATCH, ADMIN). The API enforces permissions too. */
 function visibleTabs() {
-  const admin = isAdmin()
-  return ALL_TABS.filter((t) => admin || !t.adminOnly)
+  const role = currentRole()
+  return ALL_TABS.filter((t) => t.roles.includes(role)).map((t) => {
+    if (t.id === 'files' && role === 'FIELD') return { ...t, label: 'Field Upload (Mobile)' }
+    if (t.id === 'files' && role === 'DISPATCH') return { ...t, label: 'Stored Files & Dispatch' }
+    return t
+  })
 }
 
 function readHash(): TabId {
@@ -94,7 +99,10 @@ function Login({ onLogin }: { onLogin: () => void }) {
 
 function Shell({ onLogout }: { onLogout: () => void }) {
   const [tab, setTab] = useState<TabId>(readHash)
+  const [alertModal, setAlertModal] = useState(false)
   const overview = usePoll<Overview>('/api/v1/metrics/overview', 3000)
+  const role = currentRole()
+  const canAlert = canViewObservability()
 
   useEffect(() => {
     const onHash = () => setTab(readHash())
@@ -108,6 +116,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   }
 
   const ov = overview.data
+  const roleTone = role === 'ADMIN' ? 'warn' : role === 'DISPATCH' ? 'accent' : 'good'
   return (
     <div className="min-h-full">
       <header className="sticky top-0 z-40 border-b border-line bg-page/95 backdrop-blur">
@@ -119,23 +128,30 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <div className="text-[11px] text-ink-3">Muntenia · Banat · Dobrogea</div>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(ov?.storages ?? []).map((s) => (
-              <span key={s.storage} title={s.detail}>
-                <HealthPill status={s.status} label={s.storage} />
-              </span>
-            ))}
-            {ov && (
-              <Badge tone={ov.simulation.meterMode === 'STORM' || ov.simulation.faultMode === 'STORM' ? 'warn' : 'neutral'} icon="activity"
-                     title="Current load regime (simulator)">
-                meters {ov.simulation.meterMode} · faults {ov.simulation.faultMode}
-              </Badge>
-            )}
-          </div>
-          <div className="ml-auto flex items-center gap-3">
-            {ov && <span className="hidden font-mono text-[11px] text-ink-3 sm:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
+          {!isField() && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(ov?.storages ?? []).map((s) => (
+                <span key={s.storage} title={s.detail}>
+                  <HealthPill status={s.status} label={s.storage} />
+                </span>
+              ))}
+              {ov && (
+                <Badge tone={ov.simulation.meterMode === 'STORM' || ov.simulation.faultMode === 'STORM' ? 'warn' : 'neutral'} icon="activity"
+                       title="Current load regime (simulator)">
+                  meters {ov.simulation.meterMode} · faults {ov.simulation.faultMode}
+                </Badge>
+              )}
+            </div>
+          )}
+          <div className="ml-auto flex items-center gap-2.5">
+            {ov && !isField() && <span className="hidden font-mono text-[11px] text-ink-3 lg:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
             {overview.error && <Badge tone="crit" icon="wifiOff">API unreachable</Badge>}
-            <span className="hidden text-[11px] text-ink-3 sm:inline">{currentUser()} · {isAdmin() ? 'ADMIN' : 'USER'}</span>
+            {canAlert && (
+              <Button variant="primary" icon="alert" className="h-7 px-2.5 text-xs" onClick={() => setAlertModal(true)}>
+                Trigger Alert
+              </Button>
+            )}
+            <Badge tone={roleTone}>{currentUser()} · {role}</Badge>
             <Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button>
           </div>
         </div>
@@ -150,17 +166,101 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </nav>
       </header>
 
-      <AlertBanner alerts={ov?.activeAlerts ?? []} canManage={isAdmin()} onOpen={() => go('observability')} onChanged={overview.refresh} />
+      {!isField() && <AlertBanner alerts={ov?.activeAlerts ?? []} canManage={canAlert} onOpen={() => go('observability')} onChanged={overview.refresh} />}
 
       <main className="mx-auto max-w-[1500px] px-4 py-5">
         {tab === 'files' && <FilesTab />}
         {tab === 'policies' && <PoliciesTab overview={ov} onChanged={overview.refresh} />}
-        {tab === 'observability' && <ObservabilityTab overview={ov} />}
+        {tab === 'observability' && <ObservabilityTab overview={ov} onAlertTriggered={overview.refresh} />}
         {tab === 'intelligence' && <IntelligenceTab />}
         {tab === 'chaos' && <ChaosTab overview={ov} onChanged={overview.refresh} />}
         {tab === 'users' && <UsersTab />}
       </main>
+
+      <ManualAlertModal open={alertModal} onClose={() => setAlertModal(false)} onCreated={overview.refresh} />
     </div>
+  )
+}
+
+export function ManualAlertModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
+  const [title, setTitle] = useState('')
+  const [message, setMessage] = useState('')
+  const [severity, setSeverity] = useState<'WARNING' | 'CRITICAL' | 'INFO'>('WARNING')
+  const [region, setRegion] = useState<string>('Dobrogea')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const applyPreset = (t: string, m: string, sev: 'WARNING' | 'CRITICAL' | 'INFO', reg: string) => {
+    setTitle(t)
+    setMessage(m)
+    setSeverity(sev)
+    setRegion(reg)
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await api('/api/v1/alerts', { json: { title, message, severity, region } })
+      setTitle('')
+      setMessage('')
+      onCreated()
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="Trigger Manual Dispatch Alert">
+      <form onSubmit={submit} className="space-y-3">
+        <div className="space-y-1.5">
+          <span className="text-[11px] uppercase tracking-wide text-ink-3">Quick dispatch presets</span>
+          <div className="flex flex-wrap gap-1.5">
+            <Button className="h-7 text-xs" onClick={() => applyPreset('Avarie LEA 110kV — Echipă în teren', 'Declanșare protecție de distanță în stația ST-DOB-042. Echipa de intervenție și drona au fost trimise pentru inspecție.', 'CRITICAL', 'Dobrogea')}>
+              🚨 Avarie LEA 110kV (Dobrogea)
+            </Button>
+            <Button className="h-7 text-xs" onClick={() => applyPreset('Cod Portocaliu Furtună — Risc Vânt', 'Rafale peste 80 km/h prognozate. Monitorizare sporită pe înregistrările de defect și liniile aeriene.', 'WARNING', 'Dobrogea')}>
+              ⛈️ Alertă Furtună
+            </Button>
+            <Button className="h-7 text-xs" onClick={() => applyPreset('Suprasarcină Trafo MT/JT', 'Vârf de sarcină raportat de contoarele inteligente în Muntenia. Verificați telemetria.', 'WARNING', 'Muntenia')}>
+              ⚡ Suprasarcină Trafo (Muntenia)
+            </Button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Severity">
+            <select className={inputClass} value={severity} onChange={(e) => setSeverity(e.target.value as 'WARNING' | 'CRITICAL' | 'INFO')}>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="WARNING">WARNING</option>
+              <option value="INFO">INFO</option>
+            </select>
+          </Field>
+          <Field label="Region">
+            <select className={inputClass} value={region} onChange={(e) => setRegion(e.target.value)}>
+              <option value="">All regions</option>
+              {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </Field>
+        </div>
+        <Field label="Alert Title">
+          <input className={inputClass} placeholder="e.g. Linie 110kV indisponibilă ST-DOB-042" value={title} onChange={(e) => setTitle(e.target.value)} required />
+        </Field>
+        <Field label="Dispatch Message / Instructions">
+          <textarea className={cx(inputClass, 'min-h-[80px] py-2')} placeholder="Detalii pentru dispecerat și echipele din teren…" value={message} onChange={(e) => setMessage(e.target.value)} required />
+        </Field>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" icon="alert" busy={busy} disabled={!title.trim() || !message.trim()}>
+            Broadcast Alert
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

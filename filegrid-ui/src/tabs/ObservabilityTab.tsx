@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { ManualAlertModal } from '../App'
 import { usePoll } from '../hooks'
 import type { Alert, Category, MetricsRow, Overview, TimeseriesRow, TraceSummary } from '../types'
 import { CATEGORIES, CATEGORY_LABEL, STORAGES } from '../types'
@@ -14,7 +15,7 @@ type Pctl = 'p50' | 'p95' | 'p99'
 const CAT_SERIES: SeriesDef[] = CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABEL[c], color: CATEGORY_COLOR[c] }))
 const STO_SERIES: SeriesDef[] = STORAGES.map((s) => ({ key: s, label: s, color: STORAGE_COLOR[s] }))
 
-export function ObservabilityTab({ overview }: { overview?: Overview }) {
+export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Overview; onAlertTriggered?: () => void }) {
   const [windowMin, setWindowMin] = useState('15')
   const [pctl, setPctl] = useState<Pctl>('p95')
   const bucket = Number(windowMin) <= 15 ? 10 : Number(windowMin) <= 60 ? 30 : Number(windowMin) <= 360 ? 120 : 600
@@ -102,7 +103,7 @@ export function ObservabilityTab({ overview }: { overview?: Overview }) {
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
-        <AlertsCard />
+        <AlertsCard onAlertTriggered={onAlertTriggered} />
         <TraceExplorer />
       </div>
     </div>
@@ -135,12 +136,19 @@ function Bulkheads({ overview }: { overview?: Overview }) {
   )
 }
 
-function AlertsCard() {
+function AlertsCard({ onAlertTriggered }: { onAlertTriggered?: () => void }) {
   const [active, setActive] = useState(true)
+  const [manualOpen, setManualOpen] = useState(false)
   const alerts = usePoll<Alert[]>(`/api/v1/alerts?active=${active}&limit=50`, 4000, [active])
   return (
-    <Card title="Business alerts" subtitle="Storage down · meter errors / duplicate spikes · fault p95 > 2 s · integrity failures"
-          actions={<Segmented size="sm" value={active ? 'active' : 'all'} onChange={(v) => setActive(v === 'active')} options={[{ value: 'active', label: 'Active' }, { value: 'all', label: 'History' }]} />}>
+    <Card title="Business alerts" subtitle="Storage down · meter errors / duplicate spikes · fault p95 > 2 s · manual dispatch alerts"
+          actions={
+            <div className="flex items-center gap-2">
+              <Button variant="primary" icon="alert" className="h-7 px-2.5 text-xs" onClick={() => setManualOpen(true)}>+ Manual Alert</Button>
+              <Segmented size="sm" value={active ? 'active' : 'all'} onChange={(v) => setActive(v === 'active')} options={[{ value: 'active', label: 'Active' }, { value: 'all', label: 'History' }]} />
+            </div>
+          }>
+      <ManualAlertModal open={manualOpen} onClose={() => setManualOpen(false)} onCreated={() => { alerts.refresh(); onAlertTriggered?.() }} />
       {(alerts.data ?? []).length === 0 ? <Empty>{active ? 'No active alerts — all business guarantees are being met.' : 'No alerts recorded.'}</Empty> : (
         <ul className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
           {(alerts.data ?? []).map((a) => (
