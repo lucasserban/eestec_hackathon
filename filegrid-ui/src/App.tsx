@@ -134,8 +134,15 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {overview.error && (
               <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>
             )}
+            {canAlert && (
+              <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} className="hidden md:inline-flex">
+                Trigger Alert
+              </Button>
+            )}
+            <span className="hidden md:inline-flex"><Badge tone={roleTone}>{currentUser()} · {role}</Badge></span>
+            <Button variant="ghost" icon="logout" onClick={onLogout} className="hidden md:inline-flex">Sign out</Button>
             <button type="button" onClick={() => setConfirmOut(true)} title="Sign out" aria-label={`Signed in as ${currentUser()} (${role}). Sign out`}
-                    className="min-w-0 max-w-[11rem] overflow-hidden rounded-md md:max-w-none">
+                    className="min-w-0 max-w-[11rem] overflow-hidden rounded-md md:hidden">
               <Badge tone={roleTone} icon="logout">{currentUser()} · {role}</Badge>
             </button>
             <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
@@ -167,7 +174,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 
       {canAlert && (
         <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} aria-label="Trigger Alert"
-                className="fixed bottom-5 right-5 z-40 h-12! w-12! rounded-full! shadow-lg" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
+                className="fixed bottom-5 right-5 z-40 h-12! w-12! rounded-full! shadow-lg md:hidden" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
       )}
 
       {!isField() && (
