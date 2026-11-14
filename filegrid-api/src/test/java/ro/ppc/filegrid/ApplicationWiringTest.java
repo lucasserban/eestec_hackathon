@@ -161,6 +161,39 @@ class ApplicationWiringTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("filegrid_bulkhead_active")));
     }
 
+    @Autowired
+    ro.ppc.filegrid.security.TokenService tokenService;
+
+    @Test
+    void regularUserCannotReachAdminApis() throws Exception {
+        String user = "Bearer " + tokenService.issueSession("bob", java.util.List.of("USER")).token();
+        for (String path : new String[]{"/api/v1/policies", "/api/v1/users", "/api/v1/chaos/storage",
+                "/api/v1/simulator/status", "/api/v1/audit", "/api/v1/analytics/summary", "/api/v1/alerts"}) {
+            mvc.perform(get(path).header("Authorization", user)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/v1/users").header("Authorization", user).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"eve\",\"password\":\"password123\",\"role\":\"ADMIN\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void regularUserPassesSecurityOnFileEndpoints() throws Exception {
+        String user = "Bearer " + tokenService.issueSession("bob", java.util.List.of("USER")).token();
+        // No database here, so the handler may fail (5xx) — but never 401/403.
+        int s = mvc.perform(get("/api/v1/files").header("Authorization", user)).andReturn().getResponse().getStatus();
+        assertThat(s).isNotIn(401, 403);
+        mvc.perform(get("/api/v1/auth/me").header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("bob"));
+    }
+
+    @Test
+    void adminTokenCanReachUserAdministration() throws Exception {
+        int s = mvc.perform(get("/api/v1/users").header("Authorization", "Bearer " + login()))
+                .andReturn().getResponse().getStatus();
+        assertThat(s).isNotIn(401, 403);
+    }
+
     private String login() throws Exception {
         MvcResult r = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"admin\",\"password\":\"correct-horse\"}"))

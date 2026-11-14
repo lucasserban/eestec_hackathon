@@ -30,6 +30,32 @@ export function setToken(t: string | null) {
   safeSet(TOKEN_KEY, t)
 }
 
+/** Roles from the JWT payload. UI hint only — the API enforces permissions. */
+export function getRoles(): string[] {
+  if (!token) return []
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(payload)) as { roles?: string[] }
+    return claims.roles ?? []
+  } catch {
+    return []
+  }
+}
+
+export function isAdmin(): boolean {
+  return getRoles().includes('ADMIN')
+}
+
+export function currentUser(): string {
+  if (!token) return ''
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    return (JSON.parse(atob(payload)) as { sub?: string }).sub ?? ''
+  } catch {
+    return ''
+  }
+}
+
 export class ApiError extends Error {
   status: number
   code?: string

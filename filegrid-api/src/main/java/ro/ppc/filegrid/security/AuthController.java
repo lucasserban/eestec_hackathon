@@ -37,7 +37,10 @@ public class AuthController {
     private final String adminPassword;
     private final Map<String, Deque<Long>> failures = new ConcurrentHashMap<>();
 
-    public AuthController(TokenService tokens, AuditService audit, FileGridProperties props) {
+    private final UserService users;
+
+    public AuthController(TokenService tokens, AuditService audit, FileGridProperties props, UserService users) {
+        this.users = users;
         this.tokens = tokens;
         this.audit = audit;
         this.adminUser = props.security().adminUsername();
@@ -52,13 +55,26 @@ public class AuthController {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_ATTEMPTS",
                     "Too many failed logins from this address; try again in a few minutes");
         }
-        if (adminPassword == null || adminPassword.isBlank()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "LOGIN_DISABLED",
-                    "ADMIN_PASSWORD is not configured — run ./start.sh to generate .env");
-        }
-        boolean ok = Hashing.constantTimeEquals(adminUser, req.username())
-                & Hashing.constantTimeEquals(adminPassword, req.password());
+        boolean adminConfigured = adminPassword != null && !adminPassword.isBlank();
+        boolean ok = adminConfigured
+                && (Hashing.constantTimeEquals(adminUser, req.username())
+                & Hashing.constantTimeEquals(adminPassword, req.password()));
         if (!ok) {
+            // Not the bootstrap admin: try the users table (role USER or ADMIN).
+            var dbUser = users.authenticate(req.username(), req.password());
+            if (dbUser.isPresent()) {
+                failures.remove(ip);
+                String name = dbUser.get().username();
+                List<String> dbRoles = List.of(dbUser.get().role());
+                TokenService.IssuedToken t = tokens.issueSession(name, dbRoles);
+                auditQuietly(new Actor.RequestActor(name, who.clientIp(), java.util.Set.of("ROLE_" + dbUser.get().role())),
+                        "SUCCESS", Map.of());
+                return new LoginResponse(t.token(), t.expiresAt(), name, dbRoles);
+            }
+            if (!adminConfigured && !users.hasAnyUser()) {
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "LOGIN_DISABLED",
+                        "ADMIN_PASSWORD is not configured — run ./start.sh to generate .env");
+            }
             Deque<Long> q = failures.computeIfAbsent(ip, k -> new ArrayDeque<>());
             synchronized (q) {
                 q.addLast(System.currentTimeMillis());
