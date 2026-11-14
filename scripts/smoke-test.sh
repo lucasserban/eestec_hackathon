@@ -61,9 +61,9 @@ for ((i=0; i<N; i++)); do
       --data-binary "@$TMP/chunk" "$BASE/api/v1/uploads/$UID_/chunk?index=$i" > /dev/null
   done
 done
-BADC="$(code -H "Authorization: Bearer $TOKEN" -X PATCH -H 'X-Chunk-Sha256: 0000' --data-binary "@$TMP/chunk" "$BASE/api/v1/uploads/$UID_/chunk?index=$((N-1))")"
+BADC="$(code -H "Authorization: Bearer $TOKEN" -X PATCH -H 'Content-Type: application/octet-stream' -H 'X-Chunk-Sha256: 0000' --data-binary "@$TMP/chunk" "$BASE/api/v1/uploads/$UID_/chunk?index=$((N-1))")"
 [[ "$BADC" == 422 ]] && ok "chunk with wrong checksum rejected (422) — corrupted transfers never stored" || bad "checksum not enforced ($BADC)"
-api -X PATCH -H "X-Chunk-Sha256: $(sha "$TMP/chunk")" --data-binary "@$TMP/chunk" "$BASE/api/v1/uploads/$UID_/chunk?index=$((N-1))" > /dev/null
+api -X PATCH -H 'Content-Type: application/octet-stream' -H "X-Chunk-Sha256: $(sha "$TMP/chunk")" --data-binary "@$TMP/chunk" "$BASE/api/v1/uploads/$UID_/chunk?index=$((N-1))" > /dev/null
 DONE="$(api -X POST "$BASE/api/v1/uploads/$UID_/complete")"
 DID="$(echo "$DONE" | jget id)"
 [[ "$(echo "$DONE" | jget encrypted)" == true ]] && ok "$N chunks assembled, stored encrypted ($(echo "$DONE" | jget storageBackend))" || bad "complete: $DONE"

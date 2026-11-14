@@ -39,6 +39,11 @@ spring:
   mvc:
     async:
       request-timeout: 180s
+    formcontent:
+      filter:
+        # Chunk bodies are raw bytes; never let a wrong/missing Content-Type make
+        # Spring parse them as x-www-form-urlencoded (FileGrid has no form PUT/PATCH).
+        enabled: false
   jackson:
     default-property-inclusion: non_null
     serialization:

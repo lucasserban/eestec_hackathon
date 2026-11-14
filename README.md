@@ -165,6 +165,22 @@ sequenceDiagram
 | Lossy/slow links: transfers complete or resume without intervention | chunk retries with backoff, server-side acknowledged-chunk list, resume after reload | "Unstable link" toggle, "Drop link" button |
 | Retries don't duplicate readings; corruption detected at retrieval | idempotency ledger + UNIQUE constraints; integrity check on every download | duplicate batch; tamper test |
 
+### Measured on the running stack
+
+Docker 29 on Ubuntu 26.04 (WSL2), 12 vCPU and 8 GB RAM, after a clean `./start.sh`. `./scripts/smoke-test.sh` → **22/22 passed**.
+
+| Check | Result |
+|---|---|
+| Benchmark, small 10 KB (p50 write) | **DB 2.0 ms** · S3 7.9 ms · FTP 38.7 ms |
+| Benchmark, medium 2 MB (p95 write) | S3 25.8 ms · DB 47.4 ms · FTP 248.7 ms |
+| Benchmark, large 64 MB (write throughput) | **FTP 367 MB/s** · S3 164 MB/s · DB 77 MB/s |
+| Storm 10x (meters) | 49.7 readings/s acknowledged (11.1× normal), 0 % errors, 0 rejected, client p95 17 ms; fault/docs executors untouched |
+| 300 MB drone video | 60 resumable chunks → FTP, SHA-256 identical, download byte-identical; API container memory **393–436 MiB** throughout (while the benchmark and storm also ran) |
+| Real outage (`docker compose stop minio`) | S3 DOWN detected in ~6 s + CRITICAL alert; fault uploads failed over to DB in 56 ms; FTP files still downloadable; meters kept 50/s; after restart the alert auto-resolved and writes returned to S3 |
+| API restart during traffic | simulator saw 75 × HTTP 502 from the gateway, retried every one: **0 readings lost**, 0 duplicated |
+| Duplicate replay (50 acknowledged readings) | 50 recognised, **0 stored**, 0 duplicate rows in the DB |
+| `--scale filegrid-api=3` | 3 healthy replicas, requests spread 13/11/6 by the gateway, all 3 auto-discovered by Prometheus |
+
 ---
 
 ## 4. Live demo playbook (for the jury)
