@@ -45,6 +45,11 @@ public class SimulatorController {
 
     public record DuplicateRequest(Integer count) {}
 
+    public record GridEventRequest(String region, String type, Integer durationSeconds) {}
+
+    static final java.util.Set<String> GRID_EVENT_TYPES =
+            java.util.Set.of("VOLTAGE_SAG", "OVERCURRENT", "CONSUMPTION_SPIKE", "SILENCE", "CLEAR");
+
     private final SimulationService simulation;
     private final AuditService audit;
     private final MeterIngestService meters;
@@ -133,6 +138,30 @@ public class SimulatorController {
         out.put("ledgerBefore", before);
         out.put("ledgerAfter", after);
         return out;
+    }
+
+    /**
+     * Demo: makes one region's meter data anomalous for a while (voltage sag, overcurrent,
+     * consumption spikes, or silence = outage) so the dispatch GRID_* alerts can be shown live.
+     */
+    @PostMapping("/grid-event")
+    public Map<String, Object> gridEvent(@RequestBody GridEventRequest req) {
+        String region = ro.ppc.filegrid.common.Region.parse(req.region()).label();
+        String type = req.type() == null ? "" : req.type().trim().toUpperCase(java.util.Locale.ROOT);
+        if (!GRID_EVENT_TYPES.contains(type)) {
+            throw ApiException.badRequest("INVALID_GRID_EVENT", "type must be one of " + GRID_EVENT_TYPES);
+        }
+        int duration = req.durationSeconds() == null ? 300 : Math.max(30, Math.min(req.durationSeconds(), 1800));
+        Map<String, Object> simResponse;
+        try {
+            simResponse = call("POST", "/control/grid-event",
+                    Map.of("region", region, "type", type, "durationSeconds", duration), 5);
+        } catch (Exception e) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "SIMULATOR_UNREACHABLE", "Simulator unreachable: " + e.getMessage());
+        }
+        audit.record(Actor.current(), "SIMULATOR_GRID_EVENT", null, "METER_READINGS", "SUCCESS",
+                Map.of("region", region, "type", type, "durationSeconds", duration));
+        return simResponse;
     }
 
     private Map<String, Object> call(String method, String path, Object body, int timeoutSeconds) throws Exception {

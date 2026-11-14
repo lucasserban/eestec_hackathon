@@ -11,21 +11,23 @@ def alert(rule, severity="WARNING", event="RAISED", **details):
 
 
 class RouteTest(unittest.TestCase):
-    def test_dispatch_rules_go_to_dispatch_only(self):
+    def test_grid_data_alerts_and_manual_dispatch_go_to_dispatch(self):
         self.assertEqual(route(alert("MANUAL_DISPATCH")), [Delivery(DISPATCH, True)])
-        self.assertEqual(route(alert("FAULT_LATENCY")), [Delivery(DISPATCH, False)])
+        for rule in ("GRID_VOLTAGE", "GRID_OVERCURRENT", "GRID_CONSUMPTION_SPIKE", "GRID_TAMPER",
+                     "GRID_READINGS_LOW", "GRID_READINGS_HIGH", "GRID_FAULT_CLUSTER"):
+            self.assertEqual(route(alert(rule)), [Delivery(DISPATCH, False)], rule)
 
-    def test_everything_else_goes_to_admin(self):
-        for rule in ("INTEGRITY_FAILURE", "FAILOVER", "METER_ERRORS", "METER_DUPLICATES", "SOMETHING_NEW"):
+    def test_platform_alerts_go_to_admin_only(self):
+        for rule in ("STORAGE_DOWN", "DISK_SPACE_LOW", "SERVICE_DOWN", "METER_INGEST_STOPPED", "METER_ERRORS",
+                     "FAULT_LATENCY", "FAILOVER", "INTEGRITY_FAILURE", "SOMETHING_NEW"):
             self.assertEqual([d.channel for d in route(alert(rule))], [ADMIN], rule)
 
-    def test_storage_down_reaches_dispatch_only_when_faults_affected(self):
-        a = alert("STORAGE_DOWN", "CRITICAL", affectedCategories=["CONNECTION_DOCS", "FAULT_RECORDS"])
-        self.assertEqual([d.channel for d in route(a)], [ADMIN, DISPATCH])
-        b = alert("STORAGE_DOWN", "CRITICAL", affectedCategories=["DRONE_VIDEOS"])
-        self.assertEqual([d.channel for d in route(b)], [ADMIN])
-        c = alert("STORAGE_DOWN", "CRITICAL")  # older API without the field
-        self.assertEqual([d.channel for d in route(c)], [ADMIN])
+    def test_storage_down_is_admin_only_even_when_faults_affected(self):
+        a = alert("STORAGE_DOWN", "CRITICAL", affectedCategories=["FAULT_RECORDS"])
+        self.assertEqual(route(a), [Delivery(ADMIN, True)])
+
+    def test_critical_grid_alert_pings_dispatch(self):
+        self.assertEqual(route(alert("GRID_READINGS_LOW", "CRITICAL")), [Delivery(DISPATCH, True)])
 
     def test_ping_policy(self):
         self.assertTrue(route(alert("INTEGRITY_FAILURE", "CRITICAL"))[0].ping)
@@ -41,6 +43,7 @@ class RouteTest(unittest.TestCase):
         rules = parse_rules("FAILOVER, meter_errors")
         self.assertEqual(route(alert("FAILOVER"), rules)[0].channel, DISPATCH)
         self.assertEqual(route(alert("MANUAL_DISPATCH"), rules)[0].channel, ADMIN)
+        self.assertEqual(route(alert("GRID_VOLTAGE"), rules)[0].channel, DISPATCH)  # GRID_* always dispatch
         self.assertEqual(parse_rules("  "), parse_rules(None))
 
 

@@ -451,6 +451,16 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
 
   const reset = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { fn(e.target.value); setPage(0) }
 
+  const reconcileNow = async () => {
+    setReconciling(true)
+    try {
+      await api('/api/v1/files/reconcile', { method: 'POST' })
+      files.refresh()
+    } finally {
+      setReconciling(false)
+    }
+  }
+
   const quickDownload = async (e: React.MouseEvent, f: FileView) => {
     e.stopPropagation()
     const t = await api<{ url: string }>(`/api/v1/files/${f.id}/download-ticket`, { method: 'POST' })
@@ -475,7 +485,16 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
       title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
       subtitle="Instant filter, download and integrity verification across S3, FTP and DB."
       pad={false}
-      actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}
+      actions={
+        <div className="flex items-center gap-2">
+          {hasFailover && (
+            <Button variant="ghost" icon="route" busy={reconciling} onClick={() => void reconcileNow()}>
+              Reconcile failover
+            </Button>
+          )}
+          <Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>
+        </div>
+      }
     >
       <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-card-2 px-4 py-3 md:px-6">
         <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>

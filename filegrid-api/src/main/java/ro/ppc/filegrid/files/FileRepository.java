@@ -95,6 +95,34 @@ public class FileRepository {
                 WHERE id = ?""", ok, json(report), ok, id);
     }
 
+    public List<FileRecord> findPendingFailback(int limit) {
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM files_metadata
+                WHERE failover = true
+                  AND status = 'AVAILABLE'
+                  AND storage_backend <> intended_storage
+                ORDER BY (category = 'METER_READINGS') ASC, created_at DESC
+                LIMIT ?""", rowMapper, limit);
+    }
+
+    public boolean completeFailback(UUID id, StorageType fromBackend, StorageType toBackend, String newKey) {
+        int updated = jdbc.update("""
+                UPDATE files_metadata
+                SET storage_backend = ?, storage_key = ?, failover = false
+                WHERE id = ? AND storage_backend = ? AND failover = true AND status = 'AVAILABLE'""",
+                toBackend.name(), newKey, id, fromBackend.name());
+        return updated > 0;
+    }
+
+    public long countPendingFailback(FileCategory category, StorageType intendedStorage, StorageType fallbackStorage) {
+        Long count = jdbc.queryForObject("""
+                SELECT count(*) FROM files_metadata
+                WHERE category = ? AND intended_storage = ? AND storage_backend = ?
+                  AND failover = true AND status = 'AVAILABLE'""",
+                Long.class, category.name(), intendedStorage.name(), fallbackStorage.name());
+        return count == null ? 0L : count;
+    }
+
     public Page search(Filter f) {
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM files_metadata WHERE 1=1");
         List<Object> args = new ArrayList<>();
