@@ -103,7 +103,7 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
-        <div id="alerts-section">
+        <div id="alerts-section" className="[&>section]:h-full">
           <AlertsCard onAlertTriggered={onAlertTriggered} />
         </div>
         <TraceExplorer />
