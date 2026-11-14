@@ -64,6 +64,10 @@ export function isField(): boolean {
 }
 
 export function canViewObservability(): boolean {
+  return currentRole() === 'ADMIN'
+}
+
+export function canManageAlerts(): boolean {
   const r = currentRole()
   return r === 'ADMIN' || r === 'DISPATCH'
 }

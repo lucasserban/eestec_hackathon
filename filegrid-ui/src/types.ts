@@ -74,13 +74,50 @@ export interface StorageSnapshot {
   circuit: string
 }
 
+export interface AlertTicket {
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'IN_PROGRESS' | 'RESOLVED'
+  priority: 'P1' | 'P2' | 'P3' | 'P4'
+  assignedUsers: string[]
+  assignedGroups: string[]
+  assessmentCategory: string
+  actionRequired: string
+  sla: string
+  notes: string
+  checklist: string[]
+  assessedBy: string
+  assessedAt: string
+  resolvedBy?: string
+  resolvedAt?: string
+}
+
+export interface AssigneeUser {
+  username: string
+  role: 'FIELD' | 'DISPATCH' | 'ADMIN'
+  region: string
+  specialty: string
+}
+
+export interface AssigneeGroup {
+  id: string
+  name: string
+  role: 'FIELD' | 'DISPATCH' | 'ADMIN'
+  region: string
+  description: string
+  membersCount: number
+}
+
+export interface AssigneesResponse {
+  users: AssigneeUser[]
+  groups: AssigneeGroup[]
+}
+
 export interface Alert {
   id: number
   rule: string
   severity: 'INFO' | 'WARNING' | 'CRITICAL'
   title: string
   message: string
-  details: Record<string, unknown>
+  details: Record<string, unknown> & { ticket?: AlertTicket }
   firstSeen: string
   lastSeen: string
   occurrences: number

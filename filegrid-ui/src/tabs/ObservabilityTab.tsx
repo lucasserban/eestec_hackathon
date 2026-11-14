@@ -287,4 +287,3 @@ function TraceExplorer() {
     </Card>
   )
 }
-

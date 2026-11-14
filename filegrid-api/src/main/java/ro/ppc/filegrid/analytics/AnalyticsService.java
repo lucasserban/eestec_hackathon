@@ -386,9 +386,15 @@ public class AnalyticsService {
                 ORDER BY 4 DESC, 5 DESC LIMIT 10""", UNDERVOLTAGE, UNDERVOLTAGE);
         List<Map<String, Object>> hourly = jdbc.queryForList("""
                 SELECT region, extract(hour FROM reading_ts AT TIME ZONE 'Europe/Bucharest')::int AS hour,
-                       round(avg(kwh), 4) AS avg_kwh, count(*) AS readings
+                       round(avg(kwh), 4) AS avg_kwh,
+                       round(avg(voltage), 2) AS avg_voltage,
+                       round(min(voltage), 2) AS min_voltage,
+                       round(max(voltage), 2) AS max_voltage,
+                       count(*) FILTER (WHERE anomaly_flag) AS anomalies,
+                       count(*) FILTER (WHERE voltage < ? OR voltage > ?) AS voltage_violations,
+                       count(*) AS readings
                 FROM meter_readings WHERE received_at > now() - interval '24 hours'
-                GROUP BY 1, 2 ORDER BY 1, 2""");
+                GROUP BY 1, 2 ORDER BY 1, 2""", UNDERVOLTAGE, OVERVOLTAGE);
 
         Map<String, Long> faultsByRegion = new LinkedHashMap<>();
         Map<String, Long> criticalByRegion = new LinkedHashMap<>();
