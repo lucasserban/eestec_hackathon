@@ -138,7 +138,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             <Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button>
           </div>
         </div>
-        <nav className="mx-auto flex max-w-6xl gap-3 overflow-x-auto px-4 sm:px-8 md:px-14 lg:px-20" aria-label="Sections">
+        <nav className="mx-auto flex max-w-6xl justify-between gap-3 overflow-x-auto px-4 sm:px-8 md:px-14 lg:px-20" aria-label="Sections">
           {visibleTabs().map((t) => (
             <button key={t.id} type="button" onClick={() => go(t.id)} aria-current={tab === t.id ? 'page' : undefined}
                     className={cx('inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-sm font-medium transition-colors',
