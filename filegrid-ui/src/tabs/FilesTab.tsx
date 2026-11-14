@@ -410,6 +410,7 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   const [pageInput, setPageInput] = useState('')
   const [selected, setSelected] = useState<FileView | null>(null)
   const [verifyingId, setVerifyingId] = useState<string | null>(null)
+  const [reconciling, setReconciling] = useState(false)
   const pageSize = 20
   const params = new URLSearchParams({ page: String(page), size: String(pageSize) })
   if (category) params.set('category', category)
@@ -418,6 +419,7 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   if (status) params.set('status', status)
   if (q.trim()) params.set('q', q.trim())
   const files = usePoll<Page<FileView>>(`/api/v1/files?${params}`, 5000)
+  const hasFailover = (files.data?.items ?? []).some((f) => f.failover)
   const stats = usePoll<{ matrix?: { category: string; storage: string; files: number }[] }>('/api/v1/files/stats', 5000)
 
   const matrixTotal = (stats.data?.matrix ?? [])
