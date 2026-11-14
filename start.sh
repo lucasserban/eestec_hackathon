@@ -344,7 +344,8 @@ build_and_import_images() {
 # pods, so every replica presents the same certificate.
 ensure_tls() {
   if kn get secret filegrid-tls >/dev/null 2>&1; then
-    [[ -f filegrid-ca.crt ]] || kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | base64 -d > filegrid-ca.crt
+    # Always rewrite it: Compose mode exports its own, different CA to the same file.
+    kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | base64 -d > filegrid-ca.crt
     return
   fi
   c_info "Generating the local CA and TLS certificate..."
@@ -854,7 +855,7 @@ spec:
       # Long uploads/downloads (proxy timeout is 600 s) get time to finish when
       # the autoscaler removes a pod.
       terminationGracePeriodSeconds: 330
-      securityContext: { runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, runAsNonRoot: true }
+      securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999, runAsNonRoot: true }
       initContainers:
         - name: wait-for-databases
           image: postgres:16-alpine

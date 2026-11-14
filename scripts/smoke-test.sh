@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 
 BASE="https://localhost:${HTTPS_PORT:-443}"
-TLS=(-k); [[ -f filegrid-ca.crt ]] && TLS=(--cacert filegrid-ca.crt)
+TLS=(-k); [[ -f filegrid-ca.crt ]] && TLS=(--cacert filegrid-ca.crt --ssl-no-revoke)   # no OCSP/CRL for a local CA (Windows schannel insists)
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 
