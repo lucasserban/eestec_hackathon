@@ -340,10 +340,6 @@ function stateTone(s: UploadItem['state']) {
   return s === 'completed' ? 'good' : s === 'failed' ? 'crit' : s === 'offline' || s === 'retrying' ? 'warn' : s === 'paused' ? 'neutral' : 'accent'
 }
 
-function FilterCell({ children, right }: { children?: React.ReactNode; right?: boolean }) {
-  return <th className={cx('border-b border-line px-3 py-2 font-normal md:px-4', right ? 'text-right' : 'text-left')}>{children}</th>
-}
-
 function CopySha({ sha }: { sha: string }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -522,64 +518,64 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
         </div>
       }
     >
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-card-2 px-4 py-3 md:px-6">
+        <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>
+        <input
+          type="text"
+          className={cx(selectFilterClass, 'w-44 placeholder:text-ink-3')}
+          placeholder="Search file name…"
+          value={q}
+          onChange={reset(setQ)}
+          aria-label="Search by file name"
+        />
+        <input
+          type="date"
+          className={selectFilterClass}
+          value={dateFilter}
+          onChange={reset(setDateFilter)}
+          aria-label="Filter by date"
+          title="Filter by upload date"
+        />
+        <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
+          <option value="">All manual categories</option>
+          {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+        </select>
+        <select className={selectFilterClass} value={storage} onChange={reset(setStorage)} aria-label="Storage">
+          <option value="">Any storage</option>
+          {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <select className={selectFilterClass} value={region} onChange={reset(setRegion)} aria-label="Region">
+          <option value="">Any region</option>
+          {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <select className={selectFilterClass} value={status} onChange={reset(setStatus)} aria-label="Status">
+          <option value="">Any status</option>
+          <option value="AVAILABLE">Available</option>
+          <option value="CORRUPTED">Corrupted</option>
+        </select>
+        {(q || dateFilter || category || storage || region || status) && (
+          <Button
+            variant="ghost"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => {
+              setQ('')
+              setDateFilter('')
+              setCategory('')
+              setStorage('')
+              setRegion('')
+              setStatus('')
+              setPage(0)
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
       {files.error && <div className="p-4"><ErrorNote>{files.error}</ErrorNote></div>}
       <div className={cx('overflow-x-auto transition-opacity', files.loading && files.data && 'opacity-80')}>
-        <table className="w-full min-w-[1100px]">
+        <table className="w-full min-w-[880px]">
           <thead>
             <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th><Th right>Quick Actions</Th></tr>
-            <tr className="bg-card-2">
-              <FilterCell>
-                <input type="text" className={cx(selectFilterClass, 'w-full placeholder:text-ink-3')} placeholder="Search file name…" value={q} onChange={reset(setQ)} aria-label="Search by file name" />
-              </FilterCell>
-              <FilterCell>
-                <select className={cx(selectFilterClass, 'w-full')} value={category} onChange={reset(setCategory)} aria-label="Category">
-                  <option value="">All</option>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
-                </select>
-              </FilterCell>
-              <FilterCell />
-              <FilterCell>
-                <select className={cx(selectFilterClass, 'w-full')} value={storage} onChange={reset(setStorage)} aria-label="Storage">
-                  <option value="">Any</option>
-                  {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </FilterCell>
-              <FilterCell>
-                <select className={cx(selectFilterClass, 'w-full')} value={region} onChange={reset(setRegion)} aria-label="Region">
-                  <option value="">Any</option>
-                  {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </FilterCell>
-              <FilterCell>
-                <select className={cx(selectFilterClass, 'w-full')} value={status} onChange={reset(setStatus)} aria-label="Status">
-                  <option value="">Any</option>
-                  <option value="AVAILABLE">Available</option>
-                  <option value="CORRUPTED">Corrupted</option>
-                </select>
-              </FilterCell>
-              <FilterCell>
-                <input type="date" className={cx(selectFilterClass, 'w-full')} value={dateFilter} onChange={reset(setDateFilter)} aria-label="Filter by date" title="Filter by upload date" />
-              </FilterCell>
-              <FilterCell right>
-                {(q || dateFilter || category || storage || region || status) && (
-                  <Button
-                    variant="ghost"
-                    className="h-7 px-2 text-[11px]"
-                    onClick={() => {
-                      setQ('')
-                      setDateFilter('')
-                      setCategory('')
-                      setStorage('')
-                      setRegion('')
-                      setStatus('')
-                      setPage(0)
-                    }}
-                  >
-                    Clear
-                  </Button>
-                )}
-              </FilterCell>
-            </tr>
           </thead>
           <tbody>
             {filteredItems.map((f) => (
