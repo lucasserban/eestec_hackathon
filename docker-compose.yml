@@ -1,0 +1,282 @@
+# =============================================================================
+# FileGrid PPC — full topology.
+#
+# Start with ./start.sh (generates .env with random secrets), or, once .env
+# exists:  docker compose up --build -d   [--scale filegrid-api=3]
+#
+# Networks
+#   edge-net    : the only network with published ports (gateway 80/443).
+#   app-net     : internal — gateway, API, UI, simulator, Prometheus, Grafana.
+#   storage-net : internal — PostgreSQL (metadata), blobstore-db, MinIO, FTP.
+#                 Only filegrid-api is attached here: FileGrid is the single
+#                 path to the storages.
+#   egress-net  : outbound-only for filegrid-api (alert webhooks). No ports.
+# =============================================================================
+name: filegrid
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  # ---------------------------------------------------------------------------
+  # Public entry point: TLS termination + load balancing across API replicas.
+  # ---------------------------------------------------------------------------
+  gateway:
+    build: ./gateway
+    image: filegrid/gateway:local
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      TLS_CN: ${PUBLIC_HOSTNAME:-localhost}
+      PUBLIC_HTTPS_PORT: ${HTTPS_PORT:-443}
+    volumes:
+      - certs:/etc/nginx/certs
+    networks: [edge-net, app-net]
+    depends_on:
+      filegrid-api:
+        condition: service_healthy
+      filegrid-ui:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Stateless Spring Boot API. Scale with: --scale filegrid-api=3
+  # (no container_name / host ports on purpose).
+  # ---------------------------------------------------------------------------
+  filegrid-api:
+    build: ./filegrid-api
+    image: filegrid/api:local
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/filegrid
+      DB_USER: filegrid
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Run ./start.sh first to generate .env}
+      BLOBSTORE_DB_URL: jdbc:postgresql://blobstore-db:5432/blobstore
+      BLOBSTORE_DB_USER: blobstore
+      BLOBSTORE_DB_PASSWORD: ${BLOBSTORE_DB_PASSWORD:?Run ./start.sh first}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:?Run ./start.sh first}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Run ./start.sh first}
+      S3_BUCKET: filegrid
+      FTP_HOST: ftp-server
+      FTP_PORT: "21"
+      FTP_USER: ${FTP_USER:?Run ./start.sh first}
+      FTP_PASSWORD: ${FTP_PASSWORD:?Run ./start.sh first}
+      ADMIN_USER: ${FILEGRID_ADMIN_USER:?Run ./start.sh first}
+      ADMIN_PASSWORD: ${FILEGRID_ADMIN_PASSWORD:?Run ./start.sh first}
+      JWT_SECRET: ${FILEGRID_JWT_SECRET:?Run ./start.sh first}
+      API_KEY: ${FILEGRID_API_KEY:?Run ./start.sh first}
+      MASTER_KEY: ${FILEGRID_MASTER_KEY:?Run ./start.sh first}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      SIMULATOR_URL: http://simulator:8090
+      POLICY_SEED_FILE: /config/routing-policies.yml
+      UPLOAD_STAGING_DIR: /data/staging
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash
+      JAVA_TOOL_OPTIONS: >-
+        -XX:MaxRAMPercentage=60 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError
+        -Djava.security.egd=file:/dev/./urandom
+    volumes:
+      - ./config/routing-policies.yml:/config/routing-policies.yml:ro
+      # Shared staging area for resumable chunks: any replica can receive any
+      # chunk and any replica can assemble the upload.
+      - upload-staging:/data/staging
+    networks: [app-net, storage-net, egress-net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      blobstore-db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      ftp-server:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Web UI (static React build served by Nginx), reached through the gateway.
+  # ---------------------------------------------------------------------------
+  filegrid-ui:
+    build: ./filegrid-ui
+    image: filegrid/ui:local
+    networks: [app-net]
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # FileGrid metadata database (NOT a storage backend): file metadata, audit
+  # log, routing policies, idempotency ledger, traces, analytics facts.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: filegrid
+      POSTGRES_USER: filegrid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./start.sh first}
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
+    volumes:
+      - pg-meta:/var/lib/postgresql/data
+    networks: [storage-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U filegrid -d filegrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # STORAGE BACKEND #1 — Database (PostgreSQL Large Objects).
+  # A separate instance from the metadata DB so that a DB-storage outage does
+  # not take FileGrid down (other categories keep flowing to S3/FTP).
+  # ---------------------------------------------------------------------------
+  blobstore-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: blobstore
+      POSTGRES_USER: blobstore
+      POSTGRES_PASSWORD: ${BLOBSTORE_DB_PASSWORD:?Run ./start.sh first}
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    volumes:
+      - pg-blob:/var/lib/postgresql/data
+    networks: [storage-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blobstore -d blobstore"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # STORAGE BACKEND #2 — S3 (MinIO). The upstream minio/minio images are no
+  # longer published anonymously; pgsty/minio is the community-maintained
+  # build of the same server (same CLI, same env vars, S3 API).
+  # The bucket is created by filegrid-api on startup.
+  # ---------------------------------------------------------------------------
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Run ./start.sh first}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run ./start.sh first}
+      MINIO_BROWSER: "off"
+    volumes:
+      - minio-data:/data
+    networks: [storage-net]
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # STORAGE BACKEND #3 — FTP (vsftpd). Passive ports stay inside storage-net.
+  # ---------------------------------------------------------------------------
+  ftp-server:
+    image: delfer/alpine-ftp-server:latest
+    environment:
+      USERS: "${FTP_USER:?Run ./start.sh first}|${FTP_PASSWORD:?Run ./start.sh first}|/ftp/data"
+      MIN_PORT: "21000"
+      MAX_PORT: "21100"
+    volumes:
+      - ftp-data:/ftp/data
+    networks: [storage-net]
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Smart meter simulator: streams readings to FileGrid through the HTTPS
+  # gateway (like real field devices). Controlled from the UI via the API.
+  # ---------------------------------------------------------------------------
+  simulator:
+    build: ./simulator
+    image: filegrid/simulator:local
+    environment:
+      FILEGRID_BASE_URL: https://gateway
+      FILEGRID_API_KEY: ${FILEGRID_API_KEY:?Run ./start.sh first}
+      FILEGRID_CA_CERT: /certs/ca.crt
+      SIM_METER_MODE: NORMAL
+      SIM_FAULT_MODE: "OFF"
+      SIM_NORMAL_RPS: "5"
+      SIM_STORM_MULTIPLIER: "10"
+      SIM_METER_COUNT: "3000"
+    volumes:
+      - certs:/certs:ro
+    networks: [app-net]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Observability
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - prom-data:/prometheus
+    networks: [app-net]
+    restart: unless-stopped
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run ./start.sh first}
+      GF_SERVER_ROOT_URL: "https://${PUBLIC_HOSTNAME:-localhost}:${HTTPS_PORT:-443}/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/filegrid.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [app-net]
+    depends_on: [prometheus]
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  edge-net: {}
+  egress-net: {}
+  app-net:
+    internal: true
+  storage-net:
+    internal: true
+
+volumes:
+  certs:
+  pg-meta:
+  pg-blob:
+  minio-data:
+  ftp-data:
+  upload-staging:
+  prom-data:
+  grafana-data:

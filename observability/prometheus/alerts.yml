@@ -1,0 +1,44 @@
+# Prometheus-side mirror of FileGrid's business alerts (the API also evaluates
+# them itself and pushes them to the UI / webhook). Visible under
+# Grafana -> Alerting or Prometheus /alerts.
+groups:
+  - name: filegrid-business
+    rules:
+      - alert: StorageBackendDown
+        expr: min by (storage) (filegrid_storage_up) == 0
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "Storage backend {{ $labels.storage }} is DOWN"
+          description: "Writes are being failed over to the fallback storage."
+
+      - alert: MeterReadingErrors
+        expr: sum(rate(filegrid_operation_duration_seconds_count{category="METER_READINGS",operation="ingest",status="error"}[1m])) > 0
+        for: 0s
+        labels: { severity: critical }
+        annotations:
+          summary: "Meter readings are failing — billing data at risk"
+
+      - alert: MeterDuplicateSpike
+        expr: sum(rate(filegrid_meter_duplicates_total[1m])) * 60 > 30
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "Duplicate meter submissions spiking (blocked by idempotency)"
+
+      - alert: FaultRecordsSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(filegrid_operation_duration_seconds_bucket{category="FAULT_RECORDS",operation="ingest"}[5m]))
+          ) > 2
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "FAULT_RECORDS p95 ingest latency above 2s — dispatch availability at risk"
+
+      - alert: IntegrityFailure
+        expr: sum(increase(filegrid_integrity_failures_total[5m])) > 0
+        for: 0s
+        labels: { severity: critical }
+        annotations:
+          summary: "Integrity verification failed — tampered or corrupted file detected"

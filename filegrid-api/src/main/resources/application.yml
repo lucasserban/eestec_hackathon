@@ -1,0 +1,138 @@
+# FileGrid PPC API configuration. Every secret comes from the environment
+# (generated into .env by start.sh) — nothing sensitive is committed.
+server:
+  port: 8080
+  forward-headers-strategy: native        # trust X-Forwarded-* from the gateway (real client IP in audit logs)
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 400
+    max-swallow-size: -1
+    connection-timeout: 30s
+
+spring:
+  application:
+    name: filegrid-api
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/filegrid}
+    username: ${DB_USER:filegrid}
+    password: ${DB_PASSWORD:filegrid}
+    hikari:
+      pool-name: metadata
+      maximum-pool-size: 40
+      minimum-idle: 4
+      connection-timeout: 5000
+      data-source-properties:
+        reWriteBatchedInserts: true
+        tcpKeepAlive: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 100MB
+      max-request-size: 110MB
+      file-size-threshold: 1MB             # larger parts are spooled to disk, never held in heap
+  mvc:
+    async:
+      request-timeout: 180s
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    db:
+      enabled: true
+  metrics:
+    tags:
+      application: filegrid-api
+    distribution:
+      percentiles-histogram:
+        http.server.requests: false
+
+logging:
+  level:
+    root: INFO
+    ro.ppc.filegrid: INFO
+    org.apache.commons.net: WARN
+    software.amazon.awssdk: WARN
+
+filegrid:
+  instance-id: ${HOSTNAME:local}
+  security:
+    admin-username: ${ADMIN_USER:admin}
+    admin-password: ${ADMIN_PASSWORD:}
+    jwt-secret: ${JWT_SECRET:}
+    api-key: ${API_KEY:}
+    token-ttl: 8h
+    download-ticket-ttl: 2m
+  crypto:
+    master-key: ${MASTER_KEY:}
+    segment-size: 65536
+  storage:
+    s3:
+      endpoint: ${S3_ENDPOINT:http://localhost:9000}
+      region: us-east-1
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
+      bucket: ${S3_BUCKET:filegrid}
+      part-size: 8388608
+      connect-timeout: 2s
+      socket-timeout: 20s
+    ftp:
+      host: ${FTP_HOST:localhost}
+      port: ${FTP_PORT:21}
+      username: ${FTP_USER:}
+      password: ${FTP_PASSWORD:}
+      connect-timeout: 3s
+      data-timeout: 20s
+      max-concurrent: 24
+    db:
+      url: ${BLOBSTORE_DB_URL:jdbc:postgresql://localhost:5432/blobstore}
+      username: ${BLOBSTORE_DB_USER:blobstore}
+      password: ${BLOBSTORE_DB_PASSWORD:blobstore}
+      max-pool-size: 24
+    health-interval: 5s
+    circuit-failure-threshold: 3
+    circuit-open-duration: 10s
+  policy:
+    seed-file: ${POLICY_SEED_FILE:}
+    cache-ttl: 2s
+  upload:
+    staging-dir: ${UPLOAD_STAGING_DIR:./data/staging}
+    chunk-size: 5242880
+    session-ttl: 24h
+    max-concurrent-chunk-writes: 48
+    sync-wait: 20s
+  download:
+    pre-verify-max-bytes: 67108864         # <= 64 MB: verify fully BEFORE sending a single byte
+    max-concurrent: 48
+  bulkhead:
+    meter:  { threads: 16, queue: 400 }
+    fault:  { threads: 8,  queue: 200 }
+    docs:   { threads: 6,  queue: 100 }
+    drone:  { threads: 3,  queue: 50 }
+  alerts:
+    webhook-url: ${ALERT_WEBHOOK_URL:}
+    fault-p95-threshold: 2s
+    duplicate-spike-per-minute: 30
+    evaluation-interval: 10s
+  simulator:
+    url: ${SIMULATOR_URL:http://localhost:8090}
+  retention:
+    traces: 24h
+    operations: 7d

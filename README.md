@@ -1,0 +1,399 @@
+# FileGrid PPC
+
+**The single, secure entry point for every file Rețele Electrice România receives from the field** — smart-meter readings, substation fault records, customer connection documents and drone inspection videos. FileGrid decides per data category *where and how* each file is written (S3, FTP or database), proves that what comes back is byte-identical to what went in, and measures everything so the company can decide, with data, which storage fits which job.
+
+```
+./start.sh          # one command on a clean machine with Docker
+```
+
+---
+
+## Contents
+
+1. [Quick start](#1-quick-start)
+2. [Architecture](#2-architecture)
+3. [How each requirement is met](#3-how-each-requirement-is-met)
+4. [Live demo playbook (for the jury)](#4-live-demo-playbook-for-the-jury)
+5. [Data categories & guarantees](#5-data-categories--guarantees)
+6. [Core engine](#6-core-engine)
+7. [Security model](#7-security-model)
+8. [Observability](#8-observability)
+9. [Statistics & interpretation](#9-statistics--interpretation)
+10. [API reference](#10-api-reference)
+11. [Development](#11-development)
+12. [Design decisions & trade-offs](#12-design-decisions--trade-offs)
+13. [Repository layout](#13-repository-layout)
+
+---
+
+## 1. Quick start
+
+**Prerequisites:** Docker Engine 24+ with Compose v2 (Docker Desktop on Windows/macOS; on Windows run from WSL2 or Git Bash). ~6 GB free RAM, ports 80/443 free (or set `HTTPS_PORT`/`HTTP_PORT`).
+
+```bash
+git clone <repo> && cd eestec_hackathon
+./start.sh                       # build + start everything
+```
+
+`start.sh` will:
+
+1. create `.env` from `.env.example`, filling **every secret with a fresh random value generated on your machine** (passwords, 256-bit AES master key, JWT key, device API key). `.env` is git-ignored — no secret ever lives in the repository;
+2. run `docker compose up --build -d`;
+3. wait until the HTTPS gateway answers, export the local CA as `./filegrid-ca.crt` and print the URLs and the generated admin credentials.
+
+| What | Where |
+|---|---|
+| Web UI | `https://localhost` (login printed by `start.sh`, also in `.env`) |
+| Grafana | `https://localhost/grafana/` (admin / `GRAFANA_ADMIN_PASSWORD`) |
+| API | `https://localhost/api/v1/...` |
+
+The certificate is issued by a CA generated at first start. Accept the browser warning once, or import `filegrid-ca.crt` as a trusted authority.
+
+```bash
+./start.sh --scale 3             # 3 load-balanced API replicas (no code/config change)
+./scripts/smoke-test.sh          # end-to-end check of all guarantees (≈30 s)
+./start.sh --down                # stop (data kept)       ./start.sh --reset   # stop + wipe volumes
+HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
+```
+
+Once `.env` exists, plain `docker compose up --build -d [--scale filegrid-api=3]` works too.
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  subgraph outside[Outside world]
+    U[Dispatch / field teams<br/>browser]
+    M[Smart meters &<br/>substation devices]
+  end
+
+  subgraph edge[edge-net · only published ports]
+    GW[gateway · Nginx<br/>TLS 1.2/1.3 · HTTP→HTTPS<br/>least-conn LB, live DNS re-resolve]
+  end
+
+  subgraph app[app-net · internal]
+    UI[filegrid-ui<br/>React + Tailwind]
+    API1[filegrid-api #1]
+    API2[filegrid-api #2]
+    API3[filegrid-api #N]
+    SIM[simulator<br/>meters + fault devices]
+    PROM[Prometheus]
+    GRAF[Grafana]
+  end
+
+  subgraph storage[storage-net · internal, reachable only by filegrid-api]
+    PG[(postgres<br/>metadata · audit · policies<br/>idempotency ledger · analytics)]
+    S3[(MinIO · S3)]
+    FTP[(vsftpd · FTP)]
+    BDB[(blobstore-db<br/>PostgreSQL Large Objects)]
+  end
+
+  U -- HTTPS --> GW
+  M -. HTTPS + X-API-Key .-> GW
+  SIM -- HTTPS + X-API-Key --> GW
+  GW --> UI
+  GW --> API1 & API2 & API3
+  GW --> GRAF
+  API1 & API2 & API3 --> PG & S3 & FTP & BDB
+  API1 -. control .-> SIM
+  PROM -- scrape /actuator/prometheus (DNS SD) --> API1 & API2 & API3
+  GRAF --> PROM
+```
+
+**Write path** of any file (streamed end to end, constant memory):
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant G as Gateway (TLS)
+  participant A as filegrid-api
+  participant B as Category bulkhead
+  participant P as Policy table
+  participant S as Primary storage
+  participant F as Fallback storage
+  participant D as Metadata DB
+  C->>G: upload (X-Trace-Id assigned)
+  G->>A: proxied, streamed
+  A->>B: submit to fault-/meter-/docs-/drone-executor
+  B->>P: POLICY_RESOLVED (2 s cache, cluster-wide)
+  B->>S: stream → SHA-256(original) → AES-256-GCM → SHA-256(stored)
+  alt primary fails ×(maxRetries+1) or circuit open
+    B->>F: FAILOVER: same stream to fallback
+  end
+  B->>D: METADATA_COMMITTED (hashes, real location, wrapped key) — one transaction
+  A-->>C: 201 + file id + SHA-256 + trace id
+```
+
+| Service | Image | Role | Exposed |
+|---|---|---|---|
+| `gateway` | nginx 1.28 (custom) | TLS, HTTP→HTTPS, load balancing, upload streaming | **80, 443** |
+| `filegrid-api` | Spring Boot 3.5 / Java 21 | stateless core; scale with `--scale` | no |
+| `filegrid-ui` | React 19 + Vite + Tailwind 4, served by nginx | dashboard | no (via gateway) |
+| `postgres` | postgres:16 | FileGrid metadata DB (not a storage backend) | no |
+| `blobstore-db` | postgres:16 | **DB storage backend** (Large Objects) | no |
+| `minio` | pgsty/minio (community MinIO build) | **S3 storage backend** | no |
+| `ftp-server` | delfer/alpine-ftp-server (vsftpd) | **FTP storage backend** | no |
+| `simulator` | python:3.12 (stdlib only) | smart meters + fault devices, NORMAL / STORM 10x | no |
+| `prometheus`, `grafana` | v3.5 / 12.1 | metrics, provisioned dashboard + alert rules | Grafana via gateway |
+
+---
+
+## 3. How each requirement is met
+
+| Requirement (brief) | Implementation | Shown live via |
+|---|---|---|
+| Store/retrieve all 4 categories | Unified ingest pipeline; resumable chunked uploads (UI) + multipart + meter endpoint | Files tab |
+| FTP, S3 and DB each used, each a separate service | `S3StorageAdapter` (AWS SDK v2 multipart), `FtpStorageAdapter` (Commons Net), `DbStorageAdapter` (PostgreSQL Large Objects on its own instance) — seed policy uses all three | Policies tab, file storage column |
+| Policy per category configurable without code | `routing_policies` table seeded from `config/routing-policies.yml`, edited live (`PUT /api/v1/policies/{category}`, UI), versioned + audited | Policies tab |
+| Retrieved file identical, and provable | SHA-256 of original + stored bytes captured while streaming; *Verify integrity* re-reads and recomputes; downloads verified before the last block is released | Verify button, proof panel |
+| One-command startup on a clean machine | `./start.sh` (random secrets, build, health wait) | — |
+| Users upload, search, download | Files tab: drag & drop, filters (category/storage/region/status/free text incl. SHA-256 & trace id) | Files tab |
+| Meter simulator, configurable volume | `simulator/` — NORMAL 5/s, STORM 10x = 50/s, fault-record storms, duplicate replay | Demo & Chaos tab |
+| **10x spike in one category doesn't degrade others** | per-category bulkhead executors (`fault-executor`, …) + shared-nothing queues; analytics compare other categories' p95 during storms | Observability (bulkheads), Business tab §2 |
+| **Capacity grows by adding instances** | stateless API, shared staging volume, DB-backed state, DNS-resolved upstream in nginx & Prometheus | `./start.sh --scale 3`, "served by" in header |
+| **1 GB+ without proportional resources** | pure streaming everywhere: 8 MB S3 part buffer, 256 KB LO slices, 64 KB GCM segments, 5 MB chunks on disk | upload 512 MB, Grafana *JVM heap* panel stays flat |
+| p50/p95/p99, throughput, error rate per category & storage | Micrometer histogram `filegrid_operation_duration_seconds{category,storage,operation,status}` + DB operation log | Observability tab, Grafana |
+| Trace one operation request → storage | `X-Trace-Id` filter, MDC in JSON logs, persisted spans | Trace explorer, file timeline |
+| Automatic notification when a guarantee is at risk | alert evaluator (cluster-elected) + immediate alerts; UI banner, JSON logs, optional webhook, Prometheus rules | banner at the top |
+| Storages unreachable from outside | `storage-net` / `app-net` are `internal: true`; only the gateway publishes ports | `docker compose ps` |
+| Encrypted external traffic, authenticated access | TLS at gateway (HSTS); JWT for users, API keys for devices, 2-min download tickets | login |
+| Breached storage doesn't expose PII | AES-256-GCM in FileGrid **before** any backend; per-file keys wrapped by a master key that never touches storage | tamper/download in a storage container shows ciphertext only |
+| No passwords/keys in repo | `.env` generated locally, git-ignored | `git grep` |
+| Storage failure doesn't stop other categories / lose confirmed files | per-backend circuit breaker, policy fallback, separate blobstore-db, real location stored per file | Chaos: outage toggle / `docker compose stop minio` |
+| Lossy/slow links: transfers complete or resume without intervention | chunk retries with backoff, server-side acknowledged-chunk list, resume after reload | "Unstable link" toggle, "Drop link" button |
+| Retries don't duplicate readings; corruption detected at retrieval | idempotency ledger + UNIQUE constraints; integrity check on every download | duplicate batch; tamper test |
+
+---
+
+## 4. Live demo playbook (for the jury)
+
+Open the UI (`https://localhost`) and Grafana (`/grafana/`) side by side. Each step takes about 1 minute.
+
+1. **Single command & security.** Show `./start.sh` output; `docker compose ps` → only `gateway` publishes ports. `curl -k https://localhost/api/v1/files` → `401`. `git grep -i password -- ':!*.md'` → nothing secret.
+2. **Meters stream in (NORMAL).** *Demo & Chaos* → simulator is in **Normal · 5/s**. The ledger card counts stored readings, and *Observability* shows METER_READINGS throughput and latency.
+3. **Zero duplication.** Click **Send duplicate batch (50)** → `ZERO DUPLICATION`: 50 recognised, **0 newly stored**, *duplicate rows persisted = 0*.
+4. **Upload all categories.** *Files* → test buttons: **Fault 4 MB**, **PII doc 2 MB**, **Drone 512 MB**. Each lands on the storage its policy dictates; the doc shows the 🔒 *encrypted* badge.
+5. **Unstable field link.** Turn on **Unstable field link** (30% of chunk transfers killed) and click **Drop link** on the drone upload. It reports *Connection lost — auto-resuming*, retries failed chunks and completes **without intervention**. Reload the page and re-add the same file: it resumes from the server's acknowledged chunks.
+6. **Constant memory.** While the 512 MB video uploads, Grafana → *JVM heap used per instance* stays flat.
+7. **Integrity proof.** Open a file → **Verify integrity**. The proof panel shows the upload-time SHA-256, the recomputed SHA-256 and `match`.
+8. **Tamper detection.** *Demo & Chaos → Tamper test*: pick a file → **1 · Flip a byte in storage** → **2 · Verify** shows `INTEGRITY FAILURE` with expected/actual hashes (for encrypted files: the failed AES-GCM segment and its byte range). A critical alert appears in the banner, and **3 · Try to download** is refused. For full credibility, tamper outside FileGrid: `./scripts/tamper-in-storage.sh FTP <storageKey>`.
+9. **Policy change, no code.** *Policies* → set DRONE_VIDEOS primary to **S3** → *Apply policy*. The next upload goes to S3, and *Change history* shows the versioned change.
+10. **Storage outage & failover.** *Demo & Chaos* → toggle **Outage** on S3 (or really: `docker compose stop minio`). The header turns red and a `STORAGE_DOWN` alert fires. New fault/doc uploads land on their fallback, marked *failover*. Meters (on DB) never stop, and files already on FTP/DB still download. Turn it back on; the alert resolves.
+11. **Storm 10x.** Switch meters to **Storm 10× · 50/s** (optionally fault records to **Storm**). In *Observability → Bulkheads*, only the stormed executor fills. FAULT_RECORDS p95 stays flat, and no meter errors fire.
+12. **Trace one operation.** Click any file → *timeline* (or paste an `X-Trace-Id` in *Trace explorer*): RECEIVED → QUEUED → POLICY_RESOLVED → ENCRYPTING → STORAGE_WRITE (→ FAILOVER) → METADATA_COMMITTED, with the replica that served it.
+13. **Scale out.** `./start.sh --scale 3`. The *served by* label in the header changes between polls, and Grafana *Requests/s per API instance* shows three lines.
+14. **Decisions from data.** *Demo & Chaos* → **Run benchmark**, then the *Business & Grid* tab:
+    - §1 recommends a storage per category, with measured evidence, the reasoning, and *Apply in one click*;
+    - §2 compares the normal day with the storm (load factor, p95 deltas, isolation verdict);
+    - §3 shows grid insights: Dobrogea voltage sags vs EN 50160, Muntenia consumption spikes, fault hotspots, and the meters to inspect first.
+
+---
+
+## 5. Data categories & guarantees
+
+| Category | Ingress | Guarantee | How |
+|---|---|---|---|
+| `METER_READINGS` (1–50 KB JSON) | simulator → `POST /api/v1/meter-readings` (API key) | zero loss, zero duplication | key = `X-Idempotency-Key` or `SHA-256(meterId\|timestamp)`; **claim** (`INSERT … ON CONFLICT DO NOTHING`) → store → **commit** metadata + analytics row + ledger in one transaction; duplicates return the original receipt (`200, duplicate=true`); failed stores release the claim (meter retries, nothing lost); `UNIQUE(idempotency_key)` and `UNIQUE(meter_id, reading_ts)` as backstops. The simulator keeps every unacknowledged reading in a retry queue. |
+| `FAULT_RECORDS` (1–10 MB) | UI / devices | available to dispatch immediately | dedicated `fault-executor` bulkhead; synchronous completion (≤ 20 s window) returns the stored file; p95 > 2 s alert |
+| `CONNECTION_DOCS` (0.1–10 MB, PII) | UI | protected even if storage is breached; auditable | AES-256-GCM envelope encryption inside FileGrid (cannot be disabled — enforced in API **and** DB `CHECK`); every UPLOAD / DOWNLOAD / VERIFY / TAMPER / POLICY_CHANGE / LOGIN in an append-only, hash-chained `audit_logs` table |
+| `DRONE_VIDEOS` (100 MB – 1 GB+) | UI | survives slow/unstable links; constant memory | 5 MB resumable chunks (`init` / `PATCH chunk?index=N` with `X-Chunk-Sha256` / `complete`), staged on a volume shared by all replicas, assembled as a lazy `SequenceInputStream` on `drone-executor` |
+
+---
+
+## 6. Core engine
+
+**Storage abstraction** — `StorageEngine { storeStream, retrieveStream, delete, healthCheck, tamper }`. Every call goes through `StorageGateway`, which applies chaos switches, a per-backend **circuit breaker** (3 consecutive failures → open 10 s, so storms fail over instantly instead of paying timeouts), and metrics.
+
+| Adapter | Streaming strategy |
+|---|---|
+| S3 (MinIO) | single PUT for small objects; multipart with one reusable 8 MB part buffer otherwise; aborted on failure; SDK retries disabled (FileGrid's router owns retries) |
+| FTP | binary passive mode; NAT-safe data connections; upload to `key.part-xxxx` then atomic rename; concurrency capped to the passive port range |
+| DB | PostgreSQL Large Objects via `LargeObjectManager`, 256 KB `lo_read/lo_write` slices — never a 1 GB `BYTEA` in the JVM; native in-place tamper via `lo_lseek` |
+
+**Dynamic routing & failover** — policy = `{primaryStorage, fallbackStorage, encryptionRequired, maxRetries}`. A write tries the primary `1 + maxRetries` times with exponential backoff (skipped immediately if its circuit is open or it is chaos-disabled), then the fallback. Each attempt re-streams from a replayable source with a **fresh data key**. The real location is stored in `files_metadata.storage_backend` (`intended_storage` keeps the policy's choice). A failover event is persisted, counted (`filegrid_failover_total`) and alerted.
+
+**Integrity** — while streaming: `DigestInputStream` before encryption → `original_sha256`, after encryption → `stored_sha256`. Verification re-reads the stored bytes, recomputes `stored_sha256` and, for encrypted files, authenticates every GCM segment and recomputes `original_sha256`. On mismatch the file is marked `CORRUPTED` (quarantined), a CRITICAL alert fires, and the proof (expected vs actual hash, sizes, failed segment and byte range) is stored. Downloads ≤ 64 MB are verified completely **before** the first byte is sent. Larger downloads are verified while streaming and the final 64 KB block is held back until the hash matches, so a corrupted file never arrives complete.
+
+**Encryption format (FGE1)** — segmented AES-256-GCM, in the style of Tink's streaming AEAD:
+
+- 64 KB segments, each with its own tag;
+- nonce = 7-byte random prefix ‖ segment counter ‖ last-segment flag, so reordering and truncation are detected;
+- AAD = header ‖ file id, so ciphertext can't be swapped between files.
+
+A single GCM pass over 1 GB cannot be decrypted in constant memory (the JDK buffers until the tag), so segmentation is what makes encrypted 1 GB files streamable. Per-file data keys are wrapped with the master key (AES-GCM, AAD = file id) and stored only in the metadata DB.
+
+**Bulkheads** — one bounded `ThreadPoolExecutor` + queue per category (`meter-executor` 16/400, `fault-executor` 8/200, `docs-executor` 6/100, `drone-executor` 3/50; configurable). Controllers return `CompletableFuture`, so Tomcat threads are released. A full queue sheds load with `429 + Retry-After` *for that category only*. Meters retry idempotently.
+
+---
+
+## 7. Security model
+
+- **Network**: storages, the metadata DB, Prometheus and the simulator are on Docker networks marked `internal: true` — no route from outside. Only the gateway publishes ports. `/actuator` is never proxied.
+- **Transport**: TLS 1.2/1.3 at the gateway, HSTS, HTTP → HTTPS redirect. The CA and server certificate are generated at first start (the CA key is deleted after signing). The simulator verifies the gateway against that CA.
+- **Authentication**: users log in for an 8 h HS256 JWT (login rate-limited at nginx and in the API). Devices use an `X-API-Key` → role `INGEST`, which can only post meter readings and fault records. Browser downloads use a 2-minute JWT scoped to one file id, accepted as a query parameter only on `/files/{id}/content`.
+- **Data at rest**: PII is encrypted before leaving FileGrid. A storage dump yields only FGE1 ciphertext, and the keys live in another database, wrapped by a master key that exists only in the API's environment.
+- **Audit**: append-only (triggers reject UPDATE/DELETE/TRUNCATE) and SHA-256 hash-chained. `GET /api/v1/audit/verify-chain` recomputes the chain and pinpoints the first altered or deleted entry.
+- **Secrets**: none in Git. `start.sh` generates them, and containers receive them via environment from the git-ignored `.env`.
+
+---
+
+## 8. Observability
+
+- **Tracing** — `X-Trace-Id` accepted or generated per request, returned in every response, put in MDC (structured JSON logs via Spring Boot's logstash format) and propagated to bulkhead threads. Each step is logged with its duration and persisted (batched) to `trace_spans`, so any replica can render the timeline.
+- **Metrics** (`/actuator/prometheus`, scraped by DNS service discovery across all replicas):
+
+  | Metric | Labels / notes |
+  |---|---|
+  | `filegrid_operation_duration_seconds` | `category, storage, operation=ingest\|write\|read\|verify\|delete, status`; 17 SLO buckets from 1 ms to 300 s |
+  | `filegrid_operation_bytes_total` | |
+  | `filegrid_storage_up` | |
+  | `filegrid_failover_total` | |
+  | `filegrid_meter_duplicates_total` | |
+  | `filegrid_integrity_failures_total` | |
+  | `filegrid_bulkhead_active`, `filegrid_bulkhead_queue_depth`, `filegrid_bulkhead_rejected_total` | |
+  | JVM / HTTP | standard Micrometer metrics |
+- **Grafana** — provisioned datasource + dashboard *FileGrid PPC — Operations*:
+  - health, ingest rate, error rate, duplicates, failovers, integrity failures;
+  - p50/p95/p99 per category and per storage (write and read);
+  - throughput in files/s and bytes/s;
+  - error rates;
+  - bulkheads;
+  - requests per replica;
+  - JVM heap.
+- **Business alerts** — raised in PostgreSQL with cross-replica deduplication; shown in the UI banner, logged as structured ERROR/WARN, and POSTed to `ALERT_WEBHOOK_URL` (Slack-compatible) if set:
+
+  | Rule | Fires when |
+  |---|---|
+  | `STORAGE_DOWN` | health probe every 5 s fails |
+  | `METER_ERRORS` | any failed meter ingest in the last 60 s |
+  | `METER_DUPLICATES` | more than 30 duplicates/min |
+  | `FAULT_LATENCY` | FAULT_RECORDS p95 > 2 s over 5 min |
+  | `INTEGRITY_FAILURE` | any failed verification |
+  | `FAILOVER` | primary storage rejects writes (auto-resolves) |
+
+  Prometheus carries equivalent rules in `observability/prometheus/alerts.yml`.
+
+---
+
+## 9. Statistics & interpretation
+
+`GET /api/v1/analytics/summary` (UI tab *Business & Grid*) answers the brief's three questions with numbers *and* sentences a decision-maker can act on:
+
+1. **Which storage fits which category, and why?** It builds a matrix per storage × size class (SMALL < 64 KB, MEDIUM < 16 MB, LARGE) from live traffic and benchmarks: p50/p95/p99, MB/s, ms per MB and error rate. Each category is scored on what matters for it:
+   - meters: p95 small writes;
+   - faults and docs: p95 write + read;
+   - drone video: sustained MB/s.
+
+   Errors are penalised. The output is a ranked recommendation with the measured evidence, the architectural reasoning (e.g. DB large objects bloat backups; FTP pays per-session setup on small files; S3 pays per-request overhead) and a one-click *Apply* to the live policy.
+2. **Storm day vs normal day.** Every operation is tagged with the active simulator regime. The comparison covers per-category rate, p50/p95/p99, error rate, duplicates blocked and failovers. It also reports whether the *non-stormed* categories degraded, which is the isolation proof.
+3. **What the data says about the grid.** Per region:
+   - energy share and hourly load profile;
+   - anomaly rate vs network average, with the dominant cause;
+   - EN 50160 voltage violations (< 207 V / > 253 V);
+   - statistical consumption spikes (> μ+3σ, independent of meter flags; fraud/tamper candidates);
+   - fault hotspots by severity, with a correlation note when the same region leads in both voltage sags and faults;
+   - the meters to inspect first.
+
+---
+
+## 10. API reference
+
+All under `https://localhost/api/v1`, `Authorization: Bearer <jwt>` unless noted. Errors are RFC 7807 JSON with `code` and `traceId`.
+
+| Method & path | Purpose |
+|---|---|
+| `POST /auth/login` (public) | `{username,password}` → `{token, expiresAt}` |
+| `GET /health` (public) | liveness through the gateway |
+| `POST /meter-readings` (API key) | one reading (JSON); `X-Idempotency-Key` optional; 201 / 200 duplicate / 409 in-flight / 429 / 503 |
+| `GET /meter-readings/integrity` · `/recent` | zero-loss/zero-duplication proof · latest readings |
+| `POST /files` (multipart; API key for FAULT_RECORDS) | single-shot upload ≤ 100 MB (`file, category, region, severity, description, reference`) |
+| `POST /uploads/init` · `PATCH /uploads/{id}/chunk?index=N` · `GET /uploads/{id}` · `POST /uploads/{id}/complete` · `DELETE /uploads/{id}` | resumable uploads |
+| `GET /files?category&storage&region&status&q&page&size` · `GET /files/{id}` · `GET /files/stats` | search & metadata |
+| `GET /files/{id}/verify` | integrity proof |
+| `POST /files/{id}/download-ticket` → `GET /files/{id}/content` | verified streaming download |
+| `GET /files/{id}/audit` · `GET /audit` · `GET /audit/verify-chain` | audit trail |
+| `GET /policies` · `PUT /policies/{category}` · `GET /policies/history` | live routing policies |
+| `GET /storage/health` · `GET /metrics/overview` · `/metrics/summary` · `/metrics/timeseries` | health & stats |
+| `GET /traces/{traceId}` · `GET /traces?q=` | trace timelines |
+| `GET /alerts?active=` · `POST /alerts/{id}/ack` · `/resolve` | business alerts |
+| `GET /analytics/summary` | storage suitability, storm vs normal, grid insights |
+| `GET /simulator/status` · `PUT /simulator/mode` · `POST /simulator/duplicates` | simulator control |
+| `POST /benchmark/run` · `GET /benchmark/latest` · `GET /benchmark/{id}` | storage benchmark |
+| `PUT /chaos/storage/{S3\|FTP\|DB}` · `POST /chaos/tamper/{fileId}` | chaos controls |
+
+```bash
+source .env; B=https://localhost; T=$(curl -sk -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$FILEGRID_ADMIN_USER\",\"password\":\"$FILEGRID_ADMIN_PASSWORD\"}" $B/api/v1/auth/login | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -sk -H "X-API-Key: $FILEGRID_API_KEY" -F category=FAULT_RECORDS -F region=Dobrogea -F severity=HIGH -F file=@trip.dat $B/api/v1/files
+curl -sk -H "Authorization: Bearer $T" $B/api/v1/files/<id>/verify
+```
+
+---
+
+## 11. Development
+
+| Part | Commands |
+|---|---|
+| Backend (Java 21, Maven) | `cd filegrid-api && mvn test` — 45 tests: streaming AES-GCM (round trips, tamper, truncation, swapped blobs), envelope keys, S3 adapter single-PUT/multipart/abort against an in-memory S3, FTP adapter against an embedded FTP server, policy rules, circuit breaker, chunk assembly, and a full application-context test (security chain, JWT tampering, API-key scopes, async bulkhead dispatch, Prometheus) that runs without any database. `mvn spring-boot:run` with `DB_URL`, `MASTER_KEY`, … (see `application.yml`). |
+| UI | `cd filegrid-ui && npm ci && npm run dev` (proxies `/api` to `FILEGRID_API`, default `http://localhost:8080`); `npm run build` type-checks and bundles. |
+| Simulator | `FILEGRID_BASE_URL=http://localhost:8080 FILEGRID_API_KEY=… python3 simulator/simulator.py` (standard library only). |
+| End-to-end | `./scripts/smoke-test.sh` against the running stack. |
+
+Configuration lives in `filegrid-api/src/main/resources/application.yml`:
+
+| Setting | Controls |
+|---|---|
+| `filegrid.bulkhead.*` | bulkhead sizes per category |
+| `filegrid.upload.chunk-size` | resumable chunk size |
+| `filegrid.download.pre-verify-max-bytes` | download pre-verify threshold |
+| `filegrid.alerts.*` | alert thresholds |
+| `filegrid.retention.*` | retention of traces and operation logs |
+
+---
+
+## 12. Design decisions & trade-offs
+
+- **Separate `blobstore-db` from the metadata DB.** If the DB *storage backend* were FileGrid's own database, its outage would stop every category. Two instances keep "a storage goes down" independent from "FileGrid goes down".
+- **`pgsty/minio` image.** Upstream `minio/minio` images are no longer pullable anonymously. `pgsty/minio` is the community-maintained build of the same server (same CLI, env vars and S3 API), pinned to a release tag. Any S3-compatible server works: only `S3_ENDPOINT` changes.
+- **Operation log in PostgreSQL alongside Prometheus.** Prometheus serves Grafana. The DB fact table gives cluster-wide percentiles for the UI, the alert evaluator (one elected replica, advisory lock) and long-horizon analytics (storm vs normal, storage suitability), and it survives restarts.
+- **Chunks staged on a shared volume** rather than in a storage backend. Uploads don't depend on the availability of the backend they're heading to; the volume is shared by all replicas on the host (on Kubernetes: an RWX volume, or swap to object-store staging).
+- **Synchronous `complete` for small files, async for big ones.** Fault records are confirmed in the same request (immediate availability). Drone videos return `202` and the UI polls, so there are no gateway timeouts on 1 GB assemblies.
+- **Simulator with zero dependencies.** It is easy to audit and starts instantly. Its retry queue is in memory: it is lossless while the process lives, and a real head-end would persist it.
+
+**Next steps for production:**
+
+- Kubernetes manifests with an HPA on bulkhead queue depth;
+- Loki for logs (the JSON format is ready);
+- a KMS/HSM for the master key, with rotation via `key_id`;
+- per-user RBAC (dispatcher / field / connections officer) via OIDC;
+- HA PostgreSQL and MinIO in erasure-coded mode;
+- object-lock/WORM for audit exports.
+
+---
+
+## 13. Repository layout
+
+```
+start.sh                       single-command startup (secrets, build, health wait)
+docker-compose.yml             full topology, internal networks
+.env.example                   variable names only (no secrets)
+config/routing-policies.yml    seed routing policies
+gateway/                       nginx TLS gateway (cert bootstrap, LB, streaming)
+filegrid-api/                  Spring Boot service
+  src/main/java/ro/ppc/filegrid/
+    storage/   S3 / FTP / DB adapters, gateway, circuit breaker, health, chaos
+    files/     ingest pipeline (routing, failover, hashing, encryption), verify, download
+    upload/    resumable chunked uploads        meter/   idempotent meter ingestion
+    crypto/    FGE1 streaming AES-256-GCM, envelope keys
+    policy/    live routing policies            audit/   hash-chained audit log
+    trace/     X-Trace-Id filter, span recorder metrics/  operation recorder, queries
+    alert/     business alerts + evaluator      analytics/ recommendations, storm vs normal, grid
+    bulkhead/  per-category executors           benchmark/, chaos/, simulator/, security/
+  src/main/resources/db/migration/V1__init.sql
+filegrid-ui/                   React dashboard (5 tabs)
+simulator/                     smart meter + fault device simulator
+observability/                 Prometheus config + alert rules, Grafana provisioning + dashboard
+scripts/                       smoke-test.sh, tamper-in-storage.sh
+```

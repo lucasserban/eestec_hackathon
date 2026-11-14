@@ -1,0 +1,30 @@
+# Secrets — generated locally by start.sh, NEVER commit
+.env
+*.pem
+*.key
+filegrid-ca.crt
+
+# Java
+filegrid-api/target/
+*.class
+hs_err_pid*
+
+# Node / UI
+filegrid-ui/node_modules/
+filegrid-ui/dist/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

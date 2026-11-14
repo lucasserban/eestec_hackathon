@@ -1,0 +1,259 @@
+import { useRef, useState, useSyncExternalStore } from 'react'
+import { usePoll } from '../hooks'
+import type { Category, FileView, Page } from '../types'
+import { CATEGORY_LABEL, MANUAL_CATEGORIES, REGIONS, SEVERITIES, STORAGES, CATEGORIES } from '../types'
+import { uploads, syntheticFile, type UploadItem } from '../uploader'
+import { bytes, dateTime } from '../format'
+import { Badge, Button, Card, CategoryTag, Empty, ErrorNote, Field, Modal, ProgressBar, StorageTag, Td, Th, Toggle, cx, inputClass } from '../components/ui'
+import { Icon } from '../components/icons'
+import { FileDetails } from '../components/FileDetails'
+import { TraceTimeline } from '../components/TraceTimeline'
+
+function useUploads() {
+  useSyncExternalStore(uploads.subscribe, uploads.getVersion)
+  return uploads
+}
+
+export function FilesTab() {
+  return (
+    <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
+      <UploadPanel />
+      <FileBrowser />
+    </div>
+  )
+}
+
+function UploadPanel() {
+  const mgr = useUploads()
+  const [category, setCategory] = useState<Category>('FAULT_RECORDS')
+  const [region, setRegion] = useState<string>('Dobrogea')
+  const [severity, setSeverity] = useState<string>('HIGH')
+  const [reference, setReference] = useState('')
+  const [drag, setDrag] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  const meta = () => ({
+    category,
+    region: region || undefined,
+    severity: category === 'FAULT_RECORDS' ? severity : undefined,
+    reference: reference || undefined,
+  })
+
+  const addFiles = (files: FileList | File[]) => {
+    Array.from(files).forEach((f) => mgr.add(f, meta()))
+  }
+
+  return (
+    <div className="space-y-5">
+      <Card title="Upload" subtitle="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Category">
+              <select className={inputClass} value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+                {MANUAL_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+              </select>
+            </Field>
+            <Field label="Region">
+              <select className={inputClass} value={region} onChange={(e) => setRegion(e.target.value)}>
+                {category !== 'FAULT_RECORDS' && <option value="">—</option>}
+                {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </Field>
+            {category === 'FAULT_RECORDS' && (
+              <Field label="Severity">
+                <select className={inputClass} value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                  {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </Field>
+            )}
+            <Field label="Reference">
+              <input className={inputClass} placeholder={category === 'CONNECTION_DOCS' ? 'Request no.' : 'Incident / mission id'} value={reference} onChange={(e) => setReference(e.target.value)} />
+            </Field>
+          </div>
+          {category === 'CONNECTION_DOCS' && (
+            <p className="flex items-start gap-2 rounded-md border border-accent/30 bg-accent/8 px-3 py-2 text-[11px] text-ink-2">
+              <Icon name="lock" size={14} className="mt-0.5 shrink-0 text-accent" />
+              Personal data: encrypted with AES-256-GCM inside FileGrid before it reaches any storage; every upload, download and verification is audited.
+            </p>
+          )}
+
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}
+            className={cx('flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors',
+              drag ? 'border-accent bg-accent/8' : 'border-edge bg-page')}
+          >
+            <Icon name="upload" size={22} className="text-ink-3" />
+            <p className="text-xs text-ink-2">Drop files here or</p>
+            <Button variant="primary" icon="upload" onClick={() => input.current?.click()}>Choose files</Button>
+            <input ref={input} type="file" multiple className="hidden" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-ink-3">Test files:</span>
+            <Button className="h-7" onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', region: region || 'Dobrogea', severity })}>Fault 4 MB</Button>
+            <Button className="h-7" onClick={() => mgr.add(syntheticFile('doc', 2), { ...meta(), category: 'CONNECTION_DOCS', severity: undefined })}>PII doc 2 MB</Button>
+            <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 128 MB</Button>
+            <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 512), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 512 MB</Button>
+          </div>
+          <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)}
+                  label={<span>Unstable field link <span className="text-ink-3">— randomly kills 30% of chunk transfers</span></span>} />
+        </div>
+      </Card>
+
+      <Card title="Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} active`}>
+        {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
+          <ul className="space-y-3">
+            {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
+          </ul>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+function stateTone(s: UploadItem['state']) {
+  return s === 'completed' ? 'good' : s === 'failed' ? 'crit' : s === 'offline' || s === 'retrying' ? 'warn' : s === 'paused' ? 'neutral' : 'accent'
+}
+
+function UploadRow({ it }: { it: UploadItem }) {
+  const mgr = uploads
+  const [traceOpen, setTraceOpen] = useState(false)
+  const p = mgr.progress(it)
+  const active = ['uploading', 'retrying', 'starting', 'assembling'].includes(it.state)
+  return (
+    <li className="space-y-1.5 rounded-lg border border-line bg-card-2 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-xs font-medium text-ink" title={it.file.name}>{it.file.name}</div>
+          <div className="text-[11px] text-ink-3">{CATEGORY_LABEL[it.meta.category]} · {bytes(it.file.size)}</div>
+        </div>
+        <Badge tone={stateTone(it.state)}>{it.state.toUpperCase()}</Badge>
+      </div>
+      <ProgressBar ratio={it.state === 'completed' ? 1 : p.ratio} tone={it.state === 'completed' ? 'good' : it.state === 'failed' ? 'crit' : it.state === 'offline' || it.state === 'retrying' ? 'warn' : 'accent'} active={active} />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
+        <span className="num">
+          {bytes(p.bytes)} / {bytes(it.file.size)} · chunks {it.done.size}/{it.totalChunks || '…'}
+          {it.state === 'uploading' && it.bytesPerSecond > 0 && ` · ${bytes(it.bytesPerSecond)}/s`}
+          {it.retries > 0 && ` · ${it.retries} retries`}
+        </span>
+        <span className="flex gap-1">
+          {(it.state === 'uploading' || it.state === 'retrying') && <Button className="h-6 px-2" icon="wifiOff" onClick={() => mgr.dropNetwork(it.key)} title="Simulate a network drop">Drop link</Button>}
+          {(it.state === 'uploading' || it.state === 'retrying' || it.state === 'starting') && <Button className="h-6 px-2" icon="pause" onClick={() => mgr.pause(it.key)}>Pause</Button>}
+          {(it.state === 'paused' || it.state === 'failed') && <Button className="h-6 px-2" icon="play" onClick={() => mgr.resume(it.key)}>Resume</Button>}
+          {(it.state === 'completed' || it.state === 'failed' || it.state === 'paused') && <Button className="h-6 px-2" variant="ghost" icon="x" onClick={() => mgr.remove(it.key)} aria-label="Remove" />}
+        </span>
+      </div>
+      {it.message && <p className={cx('text-[11px]', it.state === 'offline' || it.state === 'retrying' ? 'text-warn' : 'text-ink-2')}>{it.message}</p>}
+      {it.error && <ErrorNote>{it.error}</ErrorNote>}
+      {it.fileView && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+          <StorageTag storage={it.fileView.storageBackend} />
+          {it.fileView.encrypted && <Badge tone="accent" icon="lock">encrypted</Badge>}
+          {it.fileView.traceId && <button type="button" className="text-accent hover:underline" onClick={() => setTraceOpen(true)}>timeline</button>}
+          <span className="font-mono text-ink-3" title={it.fileView.originalSha256}>sha256 {it.fileView.originalSha256.slice(0, 12)}…</span>
+        </div>
+      )}
+      {it.fileView?.traceId && (
+        <Modal open={traceOpen} onClose={() => setTraceOpen(false)} title={`Trace · ${it.file.name}`}>
+          <TraceTimeline traceId={it.fileView.traceId} />
+        </Modal>
+      )}
+    </li>
+  )
+}
+
+function FileBrowser() {
+  const [q, setQ] = useState('')
+  const [category, setCategory] = useState('')
+  const [storage, setStorage] = useState('')
+  const [region, setRegion] = useState('')
+  const [status, setStatus] = useState('')
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<FileView | null>(null)
+  const params = new URLSearchParams({ page: String(page), size: '20' })
+  if (q) params.set('q', q)
+  if (category) params.set('category', category)
+  if (storage) params.set('storage', storage)
+  if (region) params.set('region', region)
+  if (status) params.set('status', status)
+  const files = usePoll<Page<FileView>>(`/api/v1/files?${params}`, 5000)
+
+  const reset = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { fn(e.target.value); setPage(0) }
+
+  return (
+    <Card title="Files" subtitle="Search, download and verify. Meter readings are hidden unless selected." pad={false}
+          actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}>
+      <div className="flex flex-wrap items-end gap-2 border-b border-line px-4 py-3">
+        <div className="relative min-w-48 flex-1">
+          <Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-2 text-ink-3" />
+          <input className={cx(inputClass, 'pl-8')} placeholder="Name, file id, trace id, SHA-256…" value={q} onChange={reset(setQ)} />
+        </div>
+        <select className={cx(inputClass, 'w-auto')} value={category} onChange={reset(setCategory)} aria-label="Category">
+          <option value="">All manual categories</option>
+          {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+        </select>
+        <select className={cx(inputClass, 'w-auto')} value={storage} onChange={reset(setStorage)} aria-label="Storage">
+          <option value="">Any storage</option>
+          {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <select className={cx(inputClass, 'w-auto')} value={region} onChange={reset(setRegion)} aria-label="Region">
+          <option value="">Any region</option>
+          {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <select className={cx(inputClass, 'w-auto')} value={status} onChange={reset(setStatus)} aria-label="Status">
+          <option value="">Any status</option>
+          <option value="AVAILABLE">Available</option>
+          <option value="CORRUPTED">Corrupted</option>
+        </select>
+      </div>
+      {files.error && <div className="p-4"><ErrorNote>{files.error}</ErrorNote></div>}
+      <div className={cx('overflow-x-auto transition-opacity', files.loading && files.data && 'opacity-80')}>
+        <table className="w-full min-w-[820px]">
+          <thead>
+            <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th></tr>
+          </thead>
+          <tbody>
+            {(files.data?.items ?? []).map((f) => (
+              <tr key={f.id} className="cursor-pointer hover:bg-card-2" onClick={() => setSelected(f)}>
+                <Td className="max-w-[260px]">
+                  <span className="flex items-center gap-1.5">
+                    {f.encrypted && <Icon name="lock" size={12} className="shrink-0 text-accent" aria-label="encrypted" />}
+                    <span className="truncate text-ink" title={f.originalName}>{f.originalName}</span>
+                  </span>
+                </Td>
+                <Td><CategoryTag category={f.category} /></Td>
+                <Td right>{bytes(f.sizeBytes)}</Td>
+                <Td>
+                  <span className="flex items-center gap-1.5">
+                    <StorageTag storage={f.storageBackend} />
+                    {f.failover && <Badge tone="warn" title={`Primary ${f.intendedStorage} was unavailable`}>failover</Badge>}
+                  </span>
+                </Td>
+                <Td>{f.region ?? '—'}{f.severity ? <span className="text-ink-3"> · {f.severity}</span> : ''}</Td>
+                <Td>
+                  {f.status === 'CORRUPTED' ? <Badge tone="crit" icon="shieldAlert">corrupted</Badge>
+                    : f.lastVerifyOk ? <Badge tone="good" icon="shieldCheck">verified</Badge>
+                      : <span className="text-[11px] text-ink-3">not checked</span>}
+                </Td>
+                <Td><span className="num text-ink-2">{dateTime(f.createdAt)}</span></Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {files.data && files.data.items.length === 0 && <div className="p-4"><Empty>No files match these filters.</Empty></div>}
+      </div>
+      <div className="flex items-center justify-between px-4 py-2.5 text-xs text-ink-3">
+        <span>Page {page + 1}</span>
+        <span className="flex gap-2">
+          <Button disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Previous</Button>
+          <Button disabled={!files.data?.hasMore} onClick={() => setPage((p) => p + 1)}>Next</Button>
+        </span>
+      </div>
+      <Modal open={selected !== null} onClose={() => setSelected(null)} title={selected?.originalName ?? ''} wide>
+        {selected && <FileDetails file={selected} onChanged={() => files.refresh()} />}
+      </Modal>
+    </Card>
+  )
+}

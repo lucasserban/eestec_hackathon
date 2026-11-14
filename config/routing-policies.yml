@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------------------
+# FileGrid PPC — seed routing policies.
+#
+# Loaded into PostgreSQL (table routing_policies) the first time FileGrid
+# starts. After that the database is the source of truth and policies are
+# edited LIVE — no code change, no restart — via:
+#   * Web UI  -> "Policies" tab
+#   * REST    -> PUT /api/v1/policies/{category}
+#
+# primaryStorage / fallbackStorage: S3 | FTP | DB
+# encryptionRequired: AES-256-GCM envelope encryption before the bytes leave
+#                     FileGrid (mandatory for CONNECTION_DOCS — PII).
+# maxRetries: extra attempts on a backend before failing over to the fallback.
+# ---------------------------------------------------------------------------
+policies:
+  METER_READINGS:
+    # Tiny, very frequent records: the database gives transactional writes
+    # co-located with the idempotency ledger.
+    primaryStorage: DB
+    fallbackStorage: S3
+    encryptionRequired: false
+    maxRetries: 2
+
+  FAULT_RECORDS:
+    # 1-10 MB, must be available to dispatch immediately.
+    primaryStorage: S3
+    fallbackStorage: DB
+    encryptionRequired: false
+    maxRetries: 1
+
+  CONNECTION_DOCS:
+    # Personal data: always encrypted, full audit trail.
+    primaryStorage: S3
+    fallbackStorage: DB
+    encryptionRequired: true
+    maxRetries: 2
+
+  DRONE_VIDEOS:
+    # 100 MB - 1 GB+ sequential streams.
+    primaryStorage: FTP
+    fallbackStorage: S3
+    encryptionRequired: false
+    maxRetries: 1

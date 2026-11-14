@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+/* FileGrid PPC — dark industrial control-room theme.
+   Chart series steps are the validated dark-mode categorical palette
+   (checked with the dataviz validator against the card surface #161a20). */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  --color-page: #0e1014;
+  --color-card: #161a20;
+  --color-card-2: #1c2129;
+  --color-raise: #232934;
+  --color-line: #262b33;
+  --color-edge: #363c46;
+
+  --color-ink: #e8eaed;
+  --color-ink-2: #b4bac4;
+  --color-ink-3: #8a919c;
+
+  --color-accent: #22b8cf;
+  --color-accent-strong: #3fcfe4;
+  --color-accent-ink: #04232a;
+
+  /* status (reserved — always paired with icon + label) */
+  --color-good: #0ca30c;
+  --color-warn: #fab219;
+  --color-serious: #ec835a;
+  --color-crit: #d03b3b;
+}
+
+:root {
+  color-scheme: dark;
+  /* categorical series (dark steps) */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #0ca30c;
+  --series-7: #9085e9;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+/* thin scrollbars that match the chrome */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-edge) transparent;
+}
+
+@keyframes fg-stripes {
+  from { background-position: 0 0; }
+  to { background-position: 28px 0; }
+}
+
+.progress-active {
+  background-image: linear-gradient(45deg, rgba(255,255,255,.14) 25%, transparent 25%, transparent 50%,
+    rgba(255,255,255,.14) 50%, rgba(255,255,255,.14) 75%, transparent 75%, transparent);
+  background-size: 28px 28px;
+  animation: fg-stripes 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-active { animation: none; }
+}
