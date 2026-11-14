@@ -11,17 +11,17 @@ export function Card({ title, subtitle, actions, children, className, pad = true
   title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean
 }) {
   return (
-    <section className={cx('rounded-xl border border-line bg-card', className)}>
+    <section className={cx('rounded-2xl border border-line bg-card shadow-sm', className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5 md:px-6 md:py-4">
           <div className="min-w-0">
-            {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
+            {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
             {subtitle && <p className="mt-0.5 text-xs text-ink-3">{subtitle}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={pad ? 'p-4' : ''}>{children}</div>
+      <div className={pad ? 'p-4 md:p-6' : ''}>{children}</div>
     </section>
   )
 }
@@ -122,7 +122,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
   value: T; options: { value: T; label: ReactNode; title?: string }[]; onChange: (v: T) => void; size?: 'sm' | 'md'
 }) {
   return (
-    <div role="radiogroup" className="inline-flex rounded-md border border-edge bg-card-2 p-0.5">
+    <div role="radiogroup" className="inline-flex w-fit rounded-md border border-edge bg-card-2 p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -257,9 +257,9 @@ export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {
 }
 
 export function Th({ children, right }: { children?: ReactNode; right?: boolean }) {
-  return <th className={cx('whitespace-nowrap border-b border-line px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-ink-3', right ? 'text-right' : 'text-left')}>{children}</th>
+  return <th className={cx('whitespace-nowrap border-b border-line px-3 py-2.5 md:px-4 md:py-3 text-[11px] font-medium uppercase tracking-wide text-ink-3', right ? 'text-right' : 'text-left')}>{children}</th>
 }
 
 export function Td({ children, right, mono, className }: { children?: ReactNode; right?: boolean; mono?: boolean; className?: string }) {
-  return <td className={cx('border-b border-line/70 px-3 py-2 align-middle text-xs', right && 'num text-right', mono && 'font-mono', className)}>{children}</td>
+  return <td className={cx('border-b border-line/70 px-3 py-2.5 md:px-4 md:py-3 align-middle text-xs', right && 'num text-right', mono && 'font-mono', className)}>{children}</td>
 }

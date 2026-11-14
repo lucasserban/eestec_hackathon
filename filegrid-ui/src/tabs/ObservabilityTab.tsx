@@ -49,7 +49,7 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
   const selectedDash = GRAFANA_DASHBOARDS.find((d) => d.id === activeDash) ?? GRAFANA_DASHBOARDS[0]
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6 md:space-y-8">
       <div className="flex flex-wrap items-center gap-3">
         <Segmented value={windowMin} onChange={setWindowMin} options={[
           { value: '5', label: '5 min' }, { value: '15', label: '15 min' }, { value: '60', label: '1 h' },
@@ -120,7 +120,7 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
         <Stat label="Active alerts" value={num(overview?.activeAlerts.length ?? 0)} tone={(overview?.activeAlerts.length ?? 0) > 0 ? 'crit' : 'good'} />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid gap-5 md:gap-6 xl:grid-cols-2">
         <ChartFrame title={`Ingest latency ${pctl} by category`} subtitle="Full path: receive → policy → encrypt → storage → metadata commit"
                     legend={<Legend series={catSeries} />} table={<SeriesTable data={latData} series={catSeries} fmt={ms} />}>
           <TimeLines data={latData} series={catSeries} fmt={ms} />
@@ -164,7 +164,9 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-[1fr_1.2fr]">
-        <AlertsCard onAlertTriggered={onAlertTriggered} />
+        <div id="alerts-section">
+          <AlertsCard onAlertTriggered={onAlertTriggered} />
+        </div>
         <TraceExplorer />
       </div>
     </div>
@@ -243,25 +245,37 @@ function TraceExplorer() {
   const [query, setQuery] = useState('')
   const [lookup, setLookup] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const recent = usePoll<TraceSummary[]>(`/api/v1/traces?limit=25${query ? `&q=${encodeURIComponent(query)}` : ''}`, 6000, [query])
+  const recent = usePoll<TraceSummary[]>(`/api/v1/traces?limit=40${query ? `&q=${encodeURIComponent(query)}` : ''}`, 6000, [query])
   return (
     <Card title="Trace explorer" subtitle="Follow one operation from the gateway to the storage backend (X-Trace-Id)">
       <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (lookup.trim()) setOpen(lookup.trim()) }}>
         <input className={inputClass} placeholder="Paste a trace id (from a response header, log line or file)…" value={lookup} onChange={(e) => setLookup(e.target.value)} />
         <Button type="submit" variant="primary" icon="trace">Show</Button>
       </form>
-      <input className={cx(inputClass, 'mb-2')} placeholder="Filter recent traces (path, storage, file id…)" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input className={cx(inputClass, 'mb-3')} placeholder="Filter recent traces (path, storage, file id…)" value={query} onChange={(e) => setQuery(e.target.value)} />
       {recent.error && <ErrorNote>{recent.error}</ErrorNote>}
-      <ul className="max-h-[360px] divide-y divide-line overflow-y-auto">
+      <ul className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
         {(recent.data ?? []).map((t) => (
           <li key={t.traceId}>
-            <button type="button" onClick={() => setOpen(t.traceId)} className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 px-1 py-2 text-left hover:bg-card-2">
+            <button
+              type="button"
+              onClick={() => setOpen(t.traceId)}
+              className={cx(
+                'grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg border p-3 text-left transition-colors',
+                t.hasError
+                  ? 'border-crit/50 bg-crit/8 hover:border-crit'
+                  : 'border-line bg-card-2 hover:border-accent/50 hover:bg-raise'
+              )}
+            >
               <Badge tone={t.hasError ? 'crit' : 'neutral'}>{t.method ?? '—'}</Badge>
               <span className="min-w-0">
-                <span className="block truncate font-mono text-[11px] text-ink">{t.path ?? t.traceId}</span>
-                <span className="block font-mono text-[10px] text-ink-3">{t.traceId}</span>
+                <span className="block truncate font-mono text-xs text-ink">{t.path ?? t.traceId}</span>
+                <span className="block font-mono text-[11px] text-ink-3">{t.traceId}</span>
               </span>
-              <span className="num text-right text-[11px] text-ink-2">{ms(t.totalMs)}<br /><span className="text-ink-3">{ago(t.startedAt)}</span></span>
+              <span className="num text-right text-xs text-ink-2">
+                {ms(t.totalMs)}<br />
+                <span className="text-[11px] text-ink-3">{ago(t.startedAt)}</span>
+              </span>
             </button>
           </li>
         ))}

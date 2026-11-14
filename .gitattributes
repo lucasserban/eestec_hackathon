@@ -1,0 +1,21 @@
+# Line endings: the repository stores LF everywhere. On Windows, Git's
+# core.autocrlf=true would otherwise check text files out with CRLF, which
+# breaks shell scripts (start.sh, the gateway's cert script runs inside a Linux
+# container), Python, and the .env template parsing in start.sh.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never touch.
+*.pdf  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.jar  binary
+*.zip  binary
+*.gz   binary
