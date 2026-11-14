@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, errorMessage, getToken, setToken } from './api'
+import { api, currentUser, errorMessage, getToken, isAdmin, setToken } from './api'
 import { usePoll } from './hooks'
 import type { Alert, Overview } from './types'
 import { Badge, Button, ErrorNote, HealthPill, cx, inputClass } from './components/ui'
@@ -10,20 +10,28 @@ import { PoliciesTab } from './tabs/PoliciesTab'
 import { ObservabilityTab } from './tabs/ObservabilityTab'
 import { IntelligenceTab } from './tabs/IntelligenceTab'
 import { ChaosTab } from './tabs/ChaosTab'
+import { UsersTab } from './tabs/UsersTab'
 
-type TabId = 'files' | 'policies' | 'observability' | 'intelligence' | 'chaos'
+type TabId = 'files' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
 
-const TABS: { id: TabId; label: string; icon: IconName }[] = [
+const ALL_TABS: { id: TabId; label: string; icon: IconName; adminOnly?: boolean }[] = [
   { id: 'files', label: 'Files & Upload', icon: 'file' },
-  { id: 'policies', label: 'Policies', icon: 'route' },
-  { id: 'observability', label: 'Observability', icon: 'activity' },
-  { id: 'intelligence', label: 'Business & Grid', icon: 'map' },
-  { id: 'chaos', label: 'Demo & Chaos', icon: 'zap' },
+  { id: 'policies', label: 'Policies', icon: 'route', adminOnly: true },
+  { id: 'observability', label: 'Observability', icon: 'activity', adminOnly: true },
+  { id: 'intelligence', label: 'Business & Grid', icon: 'map', adminOnly: true },
+  { id: 'chaos', label: 'Demo & Chaos', icon: 'zap', adminOnly: true },
+  { id: 'users', label: 'Users', icon: 'lock', adminOnly: true },
 ]
+
+/** Regular users only see the Files tab; admins see everything. The API enforces this too. */
+function visibleTabs() {
+  const admin = isAdmin()
+  return ALL_TABS.filter((t) => admin || !t.adminOnly)
+}
 
 function readHash(): TabId {
   const h = window.location.hash.replace('#', '') as TabId
-  return TABS.some((t) => t.id === h) ? h : 'files'
+  return visibleTabs().some((t) => t.id === h) ? h : 'files'
 }
 
 export default function App() {
@@ -127,11 +135,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           <div className="ml-auto flex items-center gap-3">
             {ov && <span className="hidden font-mono text-[11px] text-ink-3 sm:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
             {overview.error && <Badge tone="crit" icon="wifiOff">API unreachable</Badge>}
+            <span className="hidden text-[11px] text-ink-3 sm:inline">{currentUser()} · {isAdmin() ? 'ADMIN' : 'USER'}</span>
             <Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button>
           </div>
         </div>
         <nav className="mx-auto flex max-w-[1500px] gap-1 overflow-x-auto px-3" aria-label="Sections">
-          {TABS.map((t) => (
+          {visibleTabs().map((t) => (
             <button key={t.id} type="button" onClick={() => go(t.id)} aria-current={tab === t.id ? 'page' : undefined}
                     className={cx('inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs transition-colors',
                       tab === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}>
@@ -141,7 +150,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </nav>
       </header>
 
-      <AlertBanner alerts={ov?.activeAlerts ?? []} onOpen={() => go('observability')} onChanged={overview.refresh} />
+      <AlertBanner alerts={ov?.activeAlerts ?? []} canManage={isAdmin()} onOpen={() => go('observability')} onChanged={overview.refresh} />
 
       <main className="mx-auto max-w-[1500px] px-4 py-5">
         {tab === 'files' && <FilesTab />}
@@ -149,12 +158,13 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {tab === 'observability' && <ObservabilityTab overview={ov} />}
         {tab === 'intelligence' && <IntelligenceTab />}
         {tab === 'chaos' && <ChaosTab overview={ov} onChanged={overview.refresh} />}
+        {tab === 'users' && <UsersTab />}
       </main>
     </div>
   )
 }
 
-function AlertBanner({ alerts, onOpen, onChanged }: { alerts: Alert[]; onOpen: () => void; onChanged: () => void }) {
+function AlertBanner({ alerts, canManage, onOpen, onChanged }: { alerts: Alert[]; canManage: boolean; onOpen: () => void; onChanged: () => void }) {
   const open = alerts.filter((a) => !a.acknowledgedAt)
   if (open.length === 0) return null
   const critical = open.filter((a) => a.severity === 'CRITICAL').length
@@ -169,10 +179,10 @@ function AlertBanner({ alerts, onOpen, onChanged }: { alerts: Alert[]; onOpen: (
             <span className="font-medium text-ink">{a.title}</span>
             <span className="min-w-0 flex-1 truncate text-ink-2" title={a.message}>{a.message}</span>
             <span className="text-[11px] text-ink-3">{a.occurrences > 1 ? `×${a.occurrences} · ` : ''}{ago(a.lastSeen)}</span>
-            <Button variant="ghost" className="h-6 px-2" onClick={async () => { await api(`/api/v1/alerts/${a.id}/ack`, { method: 'POST' }); onChanged() }}>Acknowledge</Button>
+            {canManage && <Button variant="ghost" className="h-6 px-2" onClick={async () => { await api(`/api/v1/alerts/${a.id}/ack`, { method: 'POST' }); onChanged() }}>Acknowledge</Button>}
           </div>
         ))}
-        {open.length > 3 && (
+        {canManage && open.length > 3 && (
           <button type="button" className="self-start text-[11px] text-ink-2 underline" onClick={onOpen}>+{open.length - 3} more active alerts</button>
         )}
       </div>

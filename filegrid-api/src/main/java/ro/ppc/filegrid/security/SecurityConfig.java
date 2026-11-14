@@ -121,8 +121,19 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/health", "/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/meter-readings").hasAnyRole("INGEST", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/files").hasAnyRole("INGEST", "ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/v1/files/*/content").hasAnyRole("ADMIN", "DOWNLOAD")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/files").hasAnyRole("INGEST", "ADMIN", "USER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/files/*/content").hasAnyRole("ADMIN", "USER", "DOWNLOAD")
+                        // Regular users: upload, search, download and verify files, nothing else.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/me", "/api/v1/metrics/overview",
+                                "/api/v1/files", "/api/v1/files/stats", "/api/v1/files/*",
+                                "/api/v1/files/*/verify", "/api/v1/files/*/audit",
+                                "/api/v1/uploads/*", "/api/v1/traces/*").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/files/*/download-ticket", "/api/v1/uploads/init",
+                                "/api/v1/uploads/*/complete").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/uploads/*/chunk").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/uploads/*/chunks/*").hasAnyRole("ADMIN", "USER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/uploads/*").hasAnyRole("ADMIN", "USER")
+                        // Everything else (policies, chaos, simulator, benchmark, analytics, audit, users, alerts...) is admin-only.
                         .requestMatchers("/api/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(o -> o
