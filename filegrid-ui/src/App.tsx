@@ -135,12 +135,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>
             )}
             {canAlert && (
-              <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} className="hidden md:inline-flex">
-                Trigger Alert
-              </Button>
+              <span className="hidden md:inline-flex">
+                <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)}>Trigger Alert</Button>
+              </span>
             )}
             <span className="hidden md:inline-flex"><Badge tone={roleTone}>{currentUser()} · {role}</Badge></span>
-            <Button variant="ghost" icon="logout" onClick={onLogout} className="hidden md:inline-flex">Sign out</Button>
+            <span className="hidden md:inline-flex"><Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button></span>
             <button type="button" onClick={() => setConfirmOut(true)} title="Sign out" aria-label={`Signed in as ${currentUser()} (${role}). Sign out`}
                     className="min-w-0 max-w-[11rem] overflow-hidden rounded-md md:hidden">
               <Badge tone={roleTone} icon="logout">{currentUser()} · {role}</Badge>
