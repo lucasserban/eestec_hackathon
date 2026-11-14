@@ -112,7 +112,8 @@ class FailbackServiceTest {
                 resolvedAlerts.add(dedupeKey);
             }
         };
-        StorageHealthMonitor health = new StorageHealthMonitor(gateway, chaos, alerts, new SimpleMeterRegistry());
+        // policies = null: affected categories are best-effort and simply empty in this test
+        StorageHealthMonitor health = new StorageHealthMonitor(gateway, chaos, alerts, null, new SimpleMeterRegistry());
         health.check();
 
         byte[] content = "substation-fault-payload".getBytes(StandardCharsets.UTF_8);
@@ -194,7 +195,8 @@ class FailbackServiceTest {
             public void raise(String rule, String dedupeKey, Severity severity, String title, String message, Map<String, Object> details) {
             }
         };
-        StorageHealthMonitor health = new StorageHealthMonitor(gateway, chaos, alerts, new SimpleMeterRegistry());
+        // policies = null: affected categories are best-effort and simply empty in this test
+        StorageHealthMonitor health = new StorageHealthMonitor(gateway, chaos, alerts, null, new SimpleMeterRegistry());
         health.check();
 
         byte[] content = "data".getBytes(StandardCharsets.UTF_8);
