@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { api } from '../api'
+import { ManualAlertModal } from '../App'
 import { usePoll } from '../hooks'
-import type { Category, MetricsRow, Overview, TimeseriesRow, TraceSummary } from '../types'
+import type { Alert, Category, MetricsRow, Overview, TimeseriesRow, TraceSummary } from '../types'
 import { CATEGORIES, CATEGORY_LABEL, STORAGES } from '../types'
-import { ago, bytes, ms, num, pct } from '../format'
+import { ago, bytes, dateTime, ms, num, pct } from '../format'
 import { Badge, Button, Card, CATEGORY_COLOR, CategoryTag, Empty, ErrorNote, Modal, ProgressBar, STORAGE_COLOR, Segmented, Stat, Td, Th, Toggle, cx, inputClass } from '../components/ui'
 import { ChartFrame, Legend, SeriesTable, TimeLines, pivot, type SeriesDef } from '../components/charts'
 import { TraceTimeline } from '../components/TraceTimeline'
@@ -19,7 +21,7 @@ const GRAFANA_DASHBOARDS: { id: GrafanaDashId; label: string; subtitle: string; 
 const CAT_SERIES: SeriesDef[] = CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABEL[c], color: CATEGORY_COLOR[c] }))
 const STO_SERIES: SeriesDef[] = STORAGES.map((s) => ({ key: s, label: s, color: STORAGE_COLOR[s] }))
 
-export function ObservabilityTab({ overview }: { overview?: Overview }) {
+export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Overview; onAlertTriggered?: () => void }) {
   const [windowMin, setWindowMin] = useState('15')
   const [pctl, setPctl] = useState<Pctl>('p95')
   const [kiosk, setKiosk] = useState(true)
@@ -118,7 +120,7 @@ export function ObservabilityTab({ overview }: { overview?: Overview }) {
         <Stat label="Active alerts" value={num(overview?.activeAlerts.length ?? 0)} tone={(overview?.activeAlerts.length ?? 0) > 0 ? 'crit' : 'good'} />
       </div>
 
-      <div className="grid gap-5 md:gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-6 xl:grid-cols-2">
         <ChartFrame title={`Ingest latency ${pctl} by category`} subtitle="Full path: receive → policy → encrypt → storage → metadata commit"
                     legend={<Legend series={catSeries} />} table={<SeriesTable data={latData} series={catSeries} fmt={ms} />}>
           <TimeLines data={latData} series={catSeries} fmt={ms} />
@@ -161,7 +163,12 @@ export function ObservabilityTab({ overview }: { overview?: Overview }) {
         </div>
       </Card>
 
-      <TraceExplorer />
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 xl:grid-cols-[1fr_1.2fr]">
+        <div id="alerts-section" className="[&>section]:h-full">
+          <AlertsCard onAlertTriggered={onAlertTriggered} />
+        </div>
+        <TraceExplorer />
+      </div>
     </div>
   )
 }
@@ -186,6 +193,48 @@ function Bulkheads({ overview }: { overview?: Overview }) {
               </li>
             )
           })}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function AlertsCard({ onAlertTriggered }: { onAlertTriggered?: () => void }) {
+  const [active, setActive] = useState(true)
+  const [manualOpen, setManualOpen] = useState(false)
+  const alerts = usePoll<Alert[]>(`/api/v1/alerts?active=${active}&limit=50`, 4000, [active])
+  return (
+    <Card title="Business alerts" subtitle="Storage down · meter errors / duplicate spikes · fault p95 > 2 s · manual dispatch alerts"
+          actions={
+            <div className="flex grow items-center justify-between gap-2">
+              <Button variant="primary" icon="alert" className="h-7 px-2.5 text-xs" onClick={() => setManualOpen(true)}>+ Manual Alert</Button>
+              <Segmented size="sm" value={active ? 'active' : 'all'} onChange={(v) => setActive(v === 'active')} options={[{ value: 'active', label: 'Active' }, { value: 'all', label: 'History' }]} />
+            </div>
+          }>
+      <ManualAlertModal open={manualOpen} onClose={() => setManualOpen(false)} onCreated={() => { alerts.refresh(); onAlertTriggered?.() }} />
+      {(alerts.data ?? []).length === 0 ? <Empty>{active ? 'No active alerts — all business guarantees are being met.' : 'No alerts recorded.'}</Empty> : (
+        <ul className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
+          {(alerts.data ?? []).map((a) => (
+            <li key={a.id} className={cx('rounded-lg border p-3', a.resolvedAt ? 'border-line bg-card-2 opacity-70' : a.severity === 'CRITICAL' ? 'border-crit/50 bg-crit/8' : 'border-warn/40 bg-warn/6')}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={a.resolvedAt ? 'neutral' : a.severity === 'CRITICAL' ? 'crit' : 'warn'} icon={a.resolvedAt ? 'check' : 'alert'}>{a.resolvedAt ? 'RESOLVED' : a.severity}</Badge>
+                <span className="text-xs font-medium text-ink">{a.title}</span>
+                <span className="ml-auto text-[11px] text-ink-3">{a.occurrences > 1 && `×${a.occurrences} · `}{ago(a.lastSeen)}</span>
+              </div>
+              <p className="mt-1.5 text-xs text-ink-2">{a.message}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-ink-3">
+                <span className="font-mono">{a.rule}</span>
+                <span>first {dateTime(a.firstSeen)}</span>
+                {a.acknowledgedBy && <span>ack by {a.acknowledgedBy}</span>}
+                {!a.resolvedAt && (
+                  <span className="ml-auto flex gap-1">
+                    {!a.acknowledgedAt && <Button className="h-6 px-2" onClick={async () => { await api(`/api/v1/alerts/${a.id}/ack`, { method: 'POST' }); alerts.refresh() }}>Acknowledge</Button>}
+                    <Button className="h-6 px-2" variant="ghost" onClick={async () => { await api(`/api/v1/alerts/${a.id}/resolve`, { method: 'POST' }); alerts.refresh() }}>Resolve</Button>
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
         </ul>
       )}
     </Card>
@@ -238,4 +287,3 @@ function TraceExplorer() {
     </Card>
   )
 }
-

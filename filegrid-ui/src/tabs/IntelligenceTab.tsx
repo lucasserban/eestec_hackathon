@@ -131,7 +131,7 @@ function StorageSection({ s, onApplied }: { s: Summary; onApplied: () => void })
         <Legend series={storageLegend} kind="rect" />
         <span className="text-[11px] text-ink-3">SMALL &lt; 64 KB (meter readings) · MEDIUM &lt; 16 MB (faults, documents) · LARGE ≥ 16 MB (drone video)</span>
       </div>
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 md:grid-cols-3">
         <ChartFrame title="Small objects — p95 write" subtitle="Lower is better · meter readings" table={matrixTable}>
           <EntityBars rows={bars('SMALL', 'p95')} fmt={ms} />
         </ChartFrame>
@@ -142,7 +142,7 @@ function StorageSection({ s, onApplied }: { s: Summary; onApplied: () => void })
           <EntityBars rows={bars('LARGE', 'mbps')} fmt={(v) => `${num(v, v < 10 ? 1 : 0)} MB/s`} />
         </ChartFrame>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 lg:grid-cols-2">
         {s.recommendations.map((r) => <RecommendationCard key={r.category} r={r} onApplied={onApplied} />)}
       </div>
     </section>
@@ -380,7 +380,7 @@ function GridSection({ s, sectionNumber }: { s: Summary; sectionNumber: number }
           ))}
         </ul>
       </Card>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 lg:grid-cols-3">
         {REGIONS.map((region) => {
           const r = g.regions.find((x) => x.region === region)
           const faults = g.faultsByRegion[region] ?? 0
@@ -401,7 +401,6 @@ function GridSection({ s, sectionNumber }: { s: Summary; sectionNumber: number }
           )
         })}
       </div>
-
       {/* Regional Voltage & Anomalies Graphs (visible to both Admin and Dispatch) */}
       <div className="grid gap-4 xl:grid-cols-2">
         <ChartFrame
@@ -470,7 +469,7 @@ function GridSection({ s, sectionNumber }: { s: Summary; sectionNumber: number }
         </ChartFrame>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-4 xl:grid-cols-2">
         <ChartFrame title="Average consumption per 15-min interval by hour of day" subtitle="kWh · Europe/Bucharest local time"
                     legend={<Legend series={regionSeries} />}
                     table={<SeriesTable data={hourly} series={regionSeries} fmt={(v) => num(v, 3)} />}>
@@ -520,4 +519,3 @@ function HourLines({ data, series, fmt, yLabel = 'kWh per interval', height = 25
   const mapped = data.map((d) => ({ ...d, t: base.getTime() + d.t * 3600_000 }))
   return <TimeLines data={mapped} series={series} fmt={fmt ?? ((v) => num(v, 2))} height={height} yLabel={yLabel} />
 }
-

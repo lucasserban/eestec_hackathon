@@ -40,7 +40,7 @@ export function PoliciesTab({ overview, onChanged }: { overview?: Overview; onCh
         </span>
       </div>
       {policies.error && <ErrorNote>{policies.error}</ErrorNote>}
-      <div className="grid gap-5 md:gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-6 lg:grid-cols-2">
         {ordered.map((p) => (
           <PolicyCard key={`${p.category}-${p.version}`} policy={p} rec={recs.get(p.category)}
                       onSaved={() => { policies.refresh(); history.refresh(); onChanged() }} />

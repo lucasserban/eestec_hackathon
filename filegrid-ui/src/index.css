@@ -49,6 +49,11 @@ html {
   font-size: 17.5px;
 }
 
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 .text-\[11px\] {
   font-size: 0.78rem !important;
   line-height: 1.35 !important;

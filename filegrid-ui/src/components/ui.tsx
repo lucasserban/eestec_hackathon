@@ -7,21 +7,35 @@ export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(' ')
 }
 
-export function Card({ title, subtitle, actions, children, className, pad = true }: {
-  title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean
+export function InfoTip({ children }: { children: ReactNode }) {
+  return (
+    <span className="group relative inline-flex" tabIndex={0} aria-label={typeof children === 'string' ? children : undefined}>
+      <Icon name="info" size={15} className="text-ink-3 group-hover:text-ink group-focus:text-ink" />
+      <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-20 ml-2 hidden w-64 -translate-y-1/2 rounded-md border border-line bg-card px-2.5 py-1.5 text-xs font-normal text-ink-2 shadow-lg group-hover:block group-focus:block">{children}</span>
+    </span>
+  )
+}
+
+export function Card({ title, subtitle, info, actions, children, className, bodyClassName, pad = true }: {
+  title?: ReactNode; subtitle?: ReactNode; info?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; pad?: boolean
 }) {
   return (
-    <section className={cx('rounded-2xl border border-line bg-card shadow-sm', className)}>
+    <section className={cx('min-w-0 rounded-2xl border border-line bg-card shadow-sm', className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5 md:px-6 md:py-4">
           <div className="min-w-0">
-            {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
+            {title && (
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base font-semibold text-ink">{title}</h2>
+                {info && <InfoTip>{info}</InfoTip>}
+              </div>
+            )}
             {subtitle && <p className="mt-0.5 text-xs text-ink-3">{subtitle}</p>}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="ml-auto flex grow flex-wrap items-center justify-end gap-2">{actions}</div>}
         </header>
       )}
-      <div className={pad ? 'p-4 md:p-6' : ''}>{children}</div>
+      <div className={cx(pad ? 'p-4 md:p-6' : '', bodyClassName)}>{children}</div>
     </section>
   )
 }
@@ -153,8 +167,8 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export const inputClass = 'h-8 w-full min-w-0 rounded-md border border-edge bg-page px-2.5 text-xs text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none'
 
-export function Toggle({ checked, onChange, label, disabled, title }: {
-  checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean; title?: string
+export function Toggle({ checked, onChange, label, info, disabled, title }: {
+  checked: boolean; onChange: (v: boolean) => void; label: ReactNode; info?: ReactNode; disabled?: boolean; title?: string
 }) {
   return (
     <label className={cx('inline-flex items-center gap-2 text-xs', disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')} title={title}>
@@ -169,6 +183,7 @@ export function Toggle({ checked, onChange, label, disabled, title }: {
         <span className={cx('absolute top-0.5 h-3.5 w-3.5 rounded-full bg-ink transition-all', checked ? 'left-[18px]' : 'left-0.5')} />
       </button>
       <span className="text-ink-2">{label}</span>
+      {info && <InfoTip>{info}</InfoTip>}
     </label>
   )
 }
