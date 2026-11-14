@@ -61,6 +61,26 @@ public class StorageHealthMonitor {
                     .description("1 when the storage backend is healthy")
                     .tag("storage", t.name())
                     .register(registry);
+            Gauge.builder("filegrid.storage.probe.latency.ms", () -> snapshot(t).latencyMs())
+                    .description("Latest health probe latency in milliseconds")
+                    .tag("storage", t.name())
+                    .register(registry);
+            Gauge.builder("filegrid.storage.circuit.state", () -> switch (snapshot(t).circuit()) {
+                        case "OPEN" -> 2;
+                        case "HALF_OPEN" -> 1;
+                        default -> 0;
+                    })
+                    .description("Circuit breaker state: 0=CLOSED, 1=HALF_OPEN, 2=OPEN")
+                    .tag("storage", t.name())
+                    .register(registry);
+            Gauge.builder("filegrid.storage.chaos.outage", () -> snapshot(t).simulatedOutage() ? 1 : 0)
+                    .description("1 when chaos outage simulation is active on this storage backend")
+                    .tag("storage", t.name())
+                    .register(registry);
+            Gauge.builder("filegrid.storage.chaos.latency.ms", () -> snapshot(t).simulatedLatencyMs())
+                    .description("Injected chaos latency in milliseconds on this storage backend")
+                    .tag("storage", t.name())
+                    .register(registry);
         }
     }
 

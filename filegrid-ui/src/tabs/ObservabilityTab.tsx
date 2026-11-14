@@ -5,12 +5,18 @@ import { usePoll } from '../hooks'
 import type { Alert, Category, MetricsRow, Overview, TimeseriesRow, TraceSummary } from '../types'
 import { CATEGORIES, CATEGORY_LABEL, STORAGES } from '../types'
 import { ago, bytes, dateTime, ms, num, pct } from '../format'
-import { Badge, Button, Card, CATEGORY_COLOR, CategoryTag, Empty, ErrorNote, Modal, ProgressBar, STORAGE_COLOR, Segmented, Stat, Td, Th, cx, inputClass } from '../components/ui'
+import { Badge, Button, Card, CATEGORY_COLOR, CategoryTag, Empty, ErrorNote, Modal, ProgressBar, STORAGE_COLOR, Segmented, Stat, Td, Th, Toggle, cx, inputClass } from '../components/ui'
 import { ChartFrame, Legend, SeriesTable, TimeLines, pivot, type SeriesDef } from '../components/charts'
 import { TraceTimeline } from '../components/TraceTimeline'
-import { Icon } from '../components/icons'
+import { Icon, type IconName } from '../components/icons'
 
 type Pctl = 'p50' | 'p95' | 'p99'
+type GrafanaDashId = 'overview' | 'grid'
+
+const GRAFANA_DASHBOARDS: { id: GrafanaDashId; label: string; subtitle: string; icon: IconName; path: string }[] = [
+  { id: 'overview', label: '1. Platform, Failover & Chaos Demo', subtitle: '10× Storm bulkheads, p95 SLO, circuit breakers, failover → auto-failback & constant-memory heap', icon: 'activity', path: '/grafana/d/filegrid-overview/filegrid-ppc-operations' },
+  { id: 'grid', label: '2. Smart Grid & EN 50160 (Dispatch)', subtitle: 'Regional voltage (207–253 V), phase overcurrent (>40 A), kWh consumption & tamper detection', icon: 'bolt', path: '/grafana/d/filegrid-grid/filegrid-ppc-smart-grid' },
+]
 
 const CAT_SERIES: SeriesDef[] = CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABEL[c], color: CATEGORY_COLOR[c] }))
 const STO_SERIES: SeriesDef[] = STORAGES.map((s) => ({ key: s, label: s, color: STORAGE_COLOR[s] }))
@@ -18,6 +24,9 @@ const STO_SERIES: SeriesDef[] = STORAGES.map((s) => ({ key: s, label: s, color: 
 export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Overview; onAlertTriggered?: () => void }) {
   const [windowMin, setWindowMin] = useState('15')
   const [pctl, setPctl] = useState<Pctl>('p95')
+  const [kiosk, setKiosk] = useState(true)
+  const [embedGrafana, setEmbedGrafana] = useState(false)
+  const [activeDash, setActiveDash] = useState<GrafanaDashId>('overview')
   const bucket = Number(windowMin) <= 15 ? 10 : Number(windowMin) <= 60 ? 30 : Number(windowMin) <= 360 ? 120 : 600
   const summary = usePoll<MetricsRow[]>(`/api/v1/metrics/summary?windowMinutes=${windowMin}`, 5000, [windowMin])
   const ingestTs = usePoll<TimeseriesRow[]>(`/api/v1/metrics/timeseries?windowMinutes=${windowMin}&bucketSeconds=${bucket}&operation=ingest&groupBy=category`, 5000, [windowMin])
@@ -36,6 +45,9 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
   const catSeries = CAT_SERIES.filter((s) => latData.some((d) => d[s.key] !== undefined) || rateData.some((d) => d[s.key] !== undefined))
   const stoSeries = STO_SERIES.filter((s) => stoData.some((d) => d[s.key] !== undefined))
 
+  const dashUrl = (path: string) => `${path}?orgId=1&refresh=5s&from=now-${windowMin}m&to=now${kiosk ? '&kiosk' : ''}`
+  const selectedDash = GRAFANA_DASHBOARDS.find((d) => d.id === activeDash) ?? GRAFANA_DASHBOARDS[0]
+
   return (
     <div className="space-y-6 md:space-y-8">
       <div className="flex flex-wrap items-center gap-3">
@@ -44,10 +56,59 @@ export function ObservabilityTab({ overview, onAlertTriggered }: { overview?: Ov
           { value: '360', label: '6 h' }, { value: '1440', label: '24 h' }]} />
         <Segmented<Pctl> value={pctl} onChange={setPctl} options={[{ value: 'p50', label: 'p50' }, { value: 'p95', label: 'p95' }, { value: 'p99', label: 'p99' }]} />
         <span className="text-xs text-ink-3">Cluster-wide (all API replicas) · refreshed every 5 s</span>
-        <a className="ml-auto inline-flex items-center gap-1 text-xs text-accent hover:underline" href="/grafana/" target="_blank" rel="noreferrer">
-          Grafana dashboard <Icon name="external" size={12} />
-        </a>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <Toggle checked={kiosk} onChange={setKiosk} label="Kiosk mode (no Grafana sidebar)" />
+          <Button variant={embedGrafana ? 'primary' : 'secondary'} icon="grid" className="h-7 px-2.5 text-xs" onClick={() => setEmbedGrafana((v) => !v)}>
+            {embedGrafana ? 'Hide inline Grafana' : 'Embed Grafana live'}
+          </Button>
+        </div>
       </div>
+
+      <Card title="Grafana Live Demo Dashboards" subtitle="2 presentation-ready dashboards with automatic failover/storm markers & alert rules">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {GRAFANA_DASHBOARDS.map((d) => {
+            const active = embedGrafana && activeDash === d.id
+            return (
+              <div key={d.id} className={cx('flex flex-col justify-between rounded-lg border p-3 transition', active ? 'border-accent bg-accent/10' : 'border-line bg-card-2')}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-ink">
+                    <span className="text-accent"><Icon name={d.icon} size={15} /></span>
+                    {d.label}
+                  </span>
+                  <a href={dashUrl(d.path)} target="_blank" rel="noreferrer"
+                     className="inline-flex items-center gap-1 rounded border border-line bg-card px-2 py-0.5 text-[11px] text-accent hover:border-accent/50"
+                     title="Open in new tab">
+                    Open <Icon name="external" size={11} />
+                  </a>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-ink-3">{d.subtitle}</p>
+                {embedGrafana && (
+                  <button type="button" onClick={() => setActiveDash(d.id)}
+                          className={cx('mt-2 self-start text-[11px] font-medium', active ? 'text-accent' : 'text-ink-2 hover:text-ink')}>
+                    {active ? '● Viewing below' : 'Preview inline'}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {embedGrafana && (
+          <div className="mt-4 overflow-hidden rounded-lg border border-line bg-bg">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-card-2 px-3 py-2 text-xs">
+              <span className="font-medium text-ink">{selectedDash.label} <span className="text-ink-3">· {selectedDash.subtitle}</span></span>
+              <div className="flex items-center gap-3">
+                <a href="/grafana/alerting/list" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-ink-2 hover:text-accent">
+                  Alert rules <Icon name="external" size={11} />
+                </a>
+                <a href={dashUrl(selectedDash.path)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline">
+                  Full screen <Icon name="external" size={11} />
+                </a>
+              </div>
+            </div>
+            <iframe title={selectedDash.label} src={dashUrl(selectedDash.path)} className="h-[680px] w-full border-0" />
+          </div>
+        )}
+      </Card>
       {summary.error && <ErrorNote>{summary.error}</ErrorNote>}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
