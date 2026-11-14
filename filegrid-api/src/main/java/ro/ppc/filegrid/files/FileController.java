@@ -97,7 +97,11 @@ public class FileController {
         if (!c.manualUpload()) {
             throw ApiException.badRequest("WRONG_ENDPOINT", "Meter readings must be sent to POST /api/v1/meter-readings");
         }
-        if (!actor.has("ADMIN") && !actor.has("USER") && c != FileCategory.FAULT_RECORDS) {
+        if (actor.has("FIELD") && !actor.has("ADMIN") && !actor.has("DISPATCH")
+                && c != FileCategory.FAULT_RECORDS && c != FileCategory.DRONE_VIDEOS) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "FIELD role may only upload FAULT_RECORDS and DRONE_VIDEOS");
+        }
+        if (!actor.has("ADMIN") && !actor.has("DISPATCH") && !actor.has("FIELD") && !actor.has("USER") && c != FileCategory.FAULT_RECORDS) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Device API keys may only upload FAULT_RECORDS");
         }
         if (file.isEmpty()) throw ApiException.badRequest("EMPTY_FILE", "file is empty");

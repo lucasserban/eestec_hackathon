@@ -166,14 +166,37 @@ class ApplicationWiringTest {
 
     @Test
     void regularUserCannotReachAdminApis() throws Exception {
-        String user = "Bearer " + tokenService.issueSession("bob", java.util.List.of("USER")).token();
+        String user = "Bearer " + tokenService.issueSession("bob", java.util.List.of("FIELD")).token();
         for (String path : new String[]{"/api/v1/policies", "/api/v1/users", "/api/v1/chaos/storage",
-                "/api/v1/simulator/status", "/api/v1/audit", "/api/v1/analytics/summary", "/api/v1/alerts"}) {
+                "/api/v1/simulator/status", "/api/v1/audit", "/api/v1/analytics/summary", "/api/v1/alerts", "/api/v1/metrics/summary"}) {
             mvc.perform(get(path).header("Authorization", user)).andExpect(status().isForbidden());
         }
         mvc.perform(post("/api/v1/users").header("Authorization", user).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"eve\",\"password\":\"password123\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isForbidden());
+        // FIELD user cannot upload CONNECTION_DOCS (only FAULT_RECORDS and DRONE_VIDEOS)
+        MockMultipartFile doc = new MockMultipartFile("file", "id.pdf", "application/pdf", new byte[]{1, 2, 3});
+        mvc.perform(multipart("/api/v1/files").file(doc).param("category", "CONNECTION_DOCS").header("Authorization", user))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void dispatchUserCanReachObservabilityAndAlertsButNotAdminApis() throws Exception {
+        String dispatch = "Bearer " + tokenService.issueSession("disp1", java.util.List.of("DISPATCH")).token();
+        for (String path : new String[]{"/api/v1/files", "/api/v1/metrics/summary", "/api/v1/analytics/summary", "/api/v1/alerts"}) {
+            int s = mvc.perform(get(path).header("Authorization", dispatch)).andReturn().getResponse().getStatus();
+            assertThat(s).isNotIn(401, 403);
+        }
+        // Dispatch can trigger manual alerts
+        int postAlert = mvc.perform(post("/api/v1/alerts").header("Authorization", dispatch)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Linie 110kV indisponibila\",\"message\":\"Echipa trimisa in Dobrogea\",\"severity\":\"CRITICAL\",\"region\":\"Dobrogea\"}"))
+                .andReturn().getResponse().getStatus();
+        assertThat(postAlert).isNotIn(401, 403);
+        // Dispatch cannot reach policies, chaos or users
+        for (String path : new String[]{"/api/v1/policies", "/api/v1/users", "/api/v1/chaos/storage"}) {
+            mvc.perform(get(path).header("Authorization", dispatch)).andExpect(status().isForbidden());
+        }
     }
 
     @Test

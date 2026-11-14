@@ -28,6 +28,8 @@ public class UserController {
 
     public record NewPassword(@NotBlank String password) {}
 
+    public record NewRole(@NotBlank String role) {}
+
     public record Enabled(boolean enabled) {}
 
     private final UserService users;
@@ -49,10 +51,21 @@ public class UserController {
     @ResponseStatus(HttpStatus.CREATED)
     public UserService.UserView create(@Valid @RequestBody CreateUser req) {
         Actor.RequestActor who = Actor.current();
-        String role = req.role() == null || req.role().isBlank() ? "USER" : req.role().toUpperCase();
+        String role = req.role() == null || req.role().isBlank() ? "FIELD" : req.role().toUpperCase();
         UserService.UserView u = users.create(req.username(), req.password(), role, who.username(), bootstrapAdmin);
         auditQuietly(who, "USER_CREATE", Map.of("user", u.username(), "role", u.role()));
         return u;
+    }
+
+    @PutMapping("/{username}/role")
+    public Map<String, Object> changeRole(@PathVariable String username, @Valid @RequestBody NewRole req) {
+        if (username.equalsIgnoreCase(Actor.username())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SELF_ROLE_CHANGE", "You cannot change your own role");
+        }
+        String role = req.role().trim().toUpperCase();
+        users.setRole(username, role);
+        auditQuietly(Actor.current(), "USER_ROLE_CHANGE", Map.of("user", username, "role", role));
+        return Map.of("username", username, "role", role);
     }
 
     @PutMapping("/{username}/password")

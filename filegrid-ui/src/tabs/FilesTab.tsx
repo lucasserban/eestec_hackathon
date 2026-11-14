@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
+import { api, currentRole } from '../api'
 import { usePoll } from '../hooks'
 import type { Category, FileView, Page } from '../types'
 import { CATEGORY_LABEL, MANUAL_CATEGORIES, REGIONS, SEVERITIES, STORAGES, CATEGORIES } from '../types'
@@ -15,10 +16,231 @@ function useUploads() {
 }
 
 export function FilesTab() {
+  const role = currentRole()
+  if (role === 'FIELD') {
+    return <FieldMobileView />
+  }
+  if (role === 'DISPATCH') {
+    return (
+      <div className="space-y-6">
+        <FileBrowser priorityMode />
+        <UploadPanel />
+      </div>
+    )
+  }
   return (
     <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
       <UploadPanel />
       <FileBrowser />
+    </div>
+  )
+}
+
+/**
+ * Mobile-first, large-touch interface designed for field crews (role FIELD).
+ * Only exposes FAULT_RECORDS and DRONE_VIDEOS with 1-tap presets and camera capture.
+ */
+function FieldMobileView() {
+  const mgr = useUploads()
+  const [category, setCategory] = useState<'FAULT_RECORDS' | 'DRONE_VIDEOS'>('DRONE_VIDEOS')
+  const [region, setRegion] = useState<string>('Dobrogea')
+  const [severity, setSeverity] = useState<string>('HIGH')
+  const [reference, setReference] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+  const cameraInput = useRef<HTMLInputElement>(null)
+
+  const meta = () => ({
+    category,
+    region: region || 'Dobrogea',
+    severity: category === 'FAULT_RECORDS' ? severity : undefined,
+    reference: reference || undefined,
+  })
+
+  const addFiles = (files: FileList | File[]) => {
+    Array.from(files).forEach((f) => mgr.add(f, meta()))
+  }
+
+  return (
+    <div className="mx-auto max-w-lg space-y-4">
+      <div className="rounded-xl border border-line bg-card p-4 shadow-sm">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h1 className="text-base font-semibold text-ink">Field Crew Mobile Upload</h1>
+            <p className="text-xs text-ink-3">Resumable 5 MB chunks · auto-resumes when field signal drops</p>
+          </div>
+          <Badge tone="good" icon="bolt">FIELD</Badge>
+        </div>
+
+        {/* Step 1: Big 2-button selector (Drone Video vs Fault Record) */}
+        <div className="mb-4 grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setCategory('DRONE_VIDEOS')}
+            className={cx(
+              'flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 p-4 text-center transition-all',
+              category === 'DRONE_VIDEOS'
+                ? 'border-accent bg-accent/12 text-ink shadow-sm'
+                : 'border-line bg-page text-ink-2 hover:border-edge'
+            )}
+          >
+            <Icon name="upload" size={24} className={category === 'DRONE_VIDEOS' ? 'text-accent' : 'text-ink-3'} />
+            <span className="text-sm font-semibold">Drone Video</span>
+            <span className="text-[11px] text-ink-3">100 MB – 1 GB+ · LEA inspection</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCategory('FAULT_RECORDS')}
+            className={cx(
+              'flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 p-4 text-center transition-all',
+              category === 'FAULT_RECORDS'
+                ? 'border-accent bg-accent/12 text-ink shadow-sm'
+                : 'border-line bg-page text-ink-2 hover:border-edge'
+            )}
+          >
+            <Icon name="zap" size={24} className={category === 'FAULT_RECORDS' ? 'text-accent' : 'text-ink-3'} />
+            <span className="text-sm font-semibold">Fault Record</span>
+            <span className="text-[11px] text-ink-3">1 – 10 MB · COMTRADE / trip log</span>
+          </button>
+        </div>
+
+        {/* Step 2: Touch pills for Region */}
+        <div className="mb-3 space-y-1.5">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Region</span>
+          <div className="grid grid-cols-3 gap-2">
+            {REGIONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRegion(r)}
+                className={cx(
+                  'rounded-lg border py-2.5 text-xs font-medium transition-colors',
+                  region === r ? 'border-accent bg-accent/15 text-ink' : 'border-line bg-page text-ink-2'
+                )}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Step 3: Touch pills for Severity (when Fault Record is selected) */}
+        {category === 'FAULT_RECORDS' && (
+          <div className="mb-3 space-y-1.5">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Fault Severity</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {SEVERITIES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSeverity(s)}
+                  className={cx(
+                    'rounded-lg border py-2 text-xs font-medium transition-colors',
+                    severity === s
+                      ? s === 'CRITICAL'
+                        ? 'border-crit bg-crit/15 text-ink'
+                        : 'border-accent bg-accent/15 text-ink'
+                      : 'border-line bg-page text-ink-2'
+                  )}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="mb-4">
+          <Field label="Station / Pole / Mission ID (optional)">
+            <input
+              className={cx(inputClass, 'h-10 text-sm')}
+              placeholder={category === 'DRONE_VIDEOS' ? 'e.g. LEA-110KV-DOB-ST42' : 'e.g. ST-DOB-042'}
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        {/* Step 4: Large Mobile Upload / Camera Buttons */}
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-accent px-4 py-3.5 text-sm font-semibold text-white shadow-sm active:scale-[0.99]"
+          >
+            <Icon name="upload" size={18} />
+            {category === 'DRONE_VIDEOS' ? 'Select Drone Video from Device' : 'Select Fault Record File'}
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            accept={category === 'DRONE_VIDEOS' ? 'video/*,.mp4,.mov,.mkv' : '*/*'}
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) addFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
+
+          {category === 'DRONE_VIDEOS' && (
+            <>
+              <button
+                type="button"
+                onClick={() => cameraInput.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-edge bg-card-2 px-4 py-3 text-xs font-medium text-ink hover:bg-page"
+              >
+                📷 Record Inspection Video with Camera
+              </button>
+              <input
+                ref={cameraInput}
+                type="file"
+                accept="video/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) addFiles(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+            </>
+          )}
+        </div>
+
+        {/* Quick 1-tap synthetic test files for demo */}
+        <div className="mt-4 border-t border-line pt-3">
+          <div className="mb-2 text-[11px] text-ink-3">Quick 1-tap demo uploads:</div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              className="h-9 justify-center text-xs"
+              onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', region: region || 'Dobrogea', severity })}
+            >
+              ⚡ Send Fault (4 MB)
+            </Button>
+            <Button
+              className="h-9 justify-center text-xs"
+              onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}
+            >
+              🚁 Send Drone (128 MB)
+            </Button>
+          </div>
+          <div className="mt-3">
+            <Toggle
+              checked={mgr.flaky}
+              onChange={(v) => mgr.setFlaky(v)}
+              label={<span>Simulate weak 4G field signal <span className="text-ink-3">(30% chunk drops)</span></span>}
+            />
+          </div>
+        </div>
+      </div>
+
+      <Card title="Active & Recent Field Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} in progress`}>
+        {mgr.items.length === 0 ? <Empty>No field uploads yet. Tap one of the buttons above to start.</Empty> : (
+          <ul className="space-y-3">
+            {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
+          </ul>
+        )}
+      </Card>
     </div>
   )
 }
@@ -164,16 +386,15 @@ function UploadRow({ it }: { it: UploadItem }) {
   )
 }
 
-function FileBrowser() {
-  const [q, setQ] = useState('')
+function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   const [category, setCategory] = useState('')
   const [storage, setStorage] = useState('')
   const [region, setRegion] = useState('')
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<FileView | null>(null)
+  const [verifyingId, setVerifyingId] = useState<string | null>(null)
   const params = new URLSearchParams({ page: String(page), size: '20' })
-  if (q) params.set('q', q)
   if (category) params.set('category', category)
   if (storage) params.set('storage', storage)
   if (region) params.set('region', region)
@@ -182,27 +403,47 @@ function FileBrowser() {
 
   const reset = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { fn(e.target.value); setPage(0) }
 
+  const quickDownload = async (e: React.MouseEvent, f: FileView) => {
+    e.stopPropagation()
+    const t = await api<{ url: string }>(`/api/v1/files/${f.id}/download-ticket`, { method: 'POST' })
+    window.open(t.url, '_blank', 'noopener')
+  }
+
+  const quickVerify = async (e: React.MouseEvent, f: FileView) => {
+    e.stopPropagation()
+    setVerifyingId(f.id)
+    try {
+      await api(`/api/v1/files/${f.id}/verify`, { method: 'POST' })
+      files.refresh()
+    } finally {
+      setVerifyingId(null)
+    }
+  }
+
+  const selectFilterClass = 'h-7 rounded-md border border-edge bg-page px-2.5 text-xs text-ink focus:border-accent focus:outline-none'
+
   return (
-    <Card title="Files" subtitle="Search, download and verify. Meter readings are hidden unless selected." pad={false}
-          actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}>
-      <div className="flex flex-wrap items-end gap-2 border-b border-line px-4 py-3">
-        <div className="relative min-w-48 flex-1">
-          <Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-2 text-ink-3" />
-          <input className={cx(inputClass, 'pl-8')} placeholder="Name, file id, trace id, SHA-256…" value={q} onChange={reset(setQ)} />
-        </div>
-        <select className={cx(inputClass, 'w-auto')} value={category} onChange={reset(setCategory)} aria-label="Category">
+    <Card
+      title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
+      subtitle="Instant filter, download and integrity verification across S3, FTP and DB."
+      pad={false}
+      actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-card-2 px-4 py-2.5">
+        <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>
+        <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
           <option value="">All manual categories</option>
           {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
         </select>
-        <select className={cx(inputClass, 'w-auto')} value={storage} onChange={reset(setStorage)} aria-label="Storage">
+        <select className={selectFilterClass} value={storage} onChange={reset(setStorage)} aria-label="Storage">
           <option value="">Any storage</option>
           {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        <select className={cx(inputClass, 'w-auto')} value={region} onChange={reset(setRegion)} aria-label="Region">
+        <select className={selectFilterClass} value={region} onChange={reset(setRegion)} aria-label="Region">
           <option value="">Any region</option>
           {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
-        <select className={cx(inputClass, 'w-auto')} value={status} onChange={reset(setStatus)} aria-label="Status">
+        <select className={selectFilterClass} value={status} onChange={reset(setStatus)} aria-label="Status">
           <option value="">Any status</option>
           <option value="AVAILABLE">Available</option>
           <option value="CORRUPTED">Corrupted</option>
@@ -210,9 +451,9 @@ function FileBrowser() {
       </div>
       {files.error && <div className="p-4"><ErrorNote>{files.error}</ErrorNote></div>}
       <div className={cx('overflow-x-auto transition-opacity', files.loading && files.data && 'opacity-80')}>
-        <table className="w-full min-w-[820px]">
+        <table className="w-full min-w-[880px]">
           <thead>
-            <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th></tr>
+            <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th><Th right>Quick Actions</Th></tr>
           </thead>
           <tbody>
             {(files.data?.items ?? []).map((f) => (
@@ -238,6 +479,16 @@ function FileBrowser() {
                       : <span className="text-[11px] text-ink-3">not checked</span>}
                 </Td>
                 <Td><span className="num text-ink-2">{dateTime(f.createdAt)}</span></Td>
+                <Td right>
+                  <span className="inline-flex items-center gap-1">
+                    <Button className="h-6 px-2 text-[11px]" icon="download" onClick={(e) => void quickDownload(e, f)}>
+                      Download
+                    </Button>
+                    <Button className="h-6 px-2 text-[11px]" variant="ghost" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
+                      Verify
+                    </Button>
+                  </span>
+                </Td>
               </tr>
             ))}
           </tbody>

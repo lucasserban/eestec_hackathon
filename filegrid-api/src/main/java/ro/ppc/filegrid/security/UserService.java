@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 @Service
 public class UserService {
 
-    public static final List<String> ROLES = List.of("USER", "ADMIN");
+    public static final List<String> ROLES = List.of("FIELD", "DISPATCH", "ADMIN", "USER");
     private static final Pattern USERNAME = Pattern.compile("^[A-Za-z0-9._-]{3,50}$");
     private static final int MIN_PASSWORD = 8;
 
@@ -78,7 +78,7 @@ public class UserService {
         }
         requirePassword(password);
         if (role == null || !ROLES.contains(role)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ROLE", "Role must be USER or ADMIN");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ROLE", "Role must be FIELD, DISPATCH or ADMIN");
         }
         try {
             jdbc.update("INSERT INTO app_users (username, password_hash, role, created_by) VALUES (?, ?, ?, ?)",
@@ -98,6 +98,15 @@ public class UserService {
 
     public void setEnabled(String username, boolean enabled) {
         int n = jdbc.update("UPDATE app_users SET enabled = ? WHERE lower(username) = lower(?)", enabled, username);
+        if (n == 0) throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "No such user");
+    }
+
+    public void setRole(String username, String role) {
+        String r = role == null ? "" : role.trim().toUpperCase();
+        if (!ROLES.contains(r)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_ROLE", "Role must be FIELD, DISPATCH or ADMIN");
+        }
+        int n = jdbc.update("UPDATE app_users SET role = ? WHERE lower(username) = lower(?)", r, username);
         if (n == 0) throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "No such user");
     }
 

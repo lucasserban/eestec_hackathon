@@ -42,8 +42,30 @@ export function getRoles(): string[] {
   }
 }
 
+export type AppRole = 'ADMIN' | 'DISPATCH' | 'FIELD'
+
+export function currentRole(): AppRole {
+  const roles = getRoles()
+  if (roles.includes('ADMIN')) return 'ADMIN'
+  if (roles.includes('DISPATCH')) return 'DISPATCH'
+  return 'FIELD'
+}
+
 export function isAdmin(): boolean {
-  return getRoles().includes('ADMIN')
+  return currentRole() === 'ADMIN'
+}
+
+export function isDispatch(): boolean {
+  return currentRole() === 'DISPATCH'
+}
+
+export function isField(): boolean {
+  return currentRole() === 'FIELD'
+}
+
+export function canViewObservability(): boolean {
+  const r = currentRole()
+  return r === 'ADMIN' || r === 'DISPATCH'
 }
 
 export function currentUser(): string {
