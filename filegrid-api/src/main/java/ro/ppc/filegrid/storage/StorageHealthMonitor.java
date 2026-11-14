@@ -9,6 +9,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ro.ppc.filegrid.alert.AlertService;
 import ro.ppc.filegrid.common.StorageType;
+import ro.ppc.filegrid.policy.PolicyService;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -38,6 +39,7 @@ public class StorageHealthMonitor {
     private final StorageGateway gateway;
     private final ChaosService chaos;
     private final AlertService alerts;
+    private final PolicyService policies;
     private final Map<StorageType, Snapshot> state = new EnumMap<>(StorageType.class);
     private final Map<StorageType, Boolean> everUp = new EnumMap<>(StorageType.class);
     private final ExecutorService probes = Executors.newFixedThreadPool(3, r -> {
@@ -47,10 +49,12 @@ public class StorageHealthMonitor {
     });
     private final Instant startedAt = Instant.now();
 
-    public StorageHealthMonitor(StorageGateway gateway, ChaosService chaos, AlertService alerts, MeterRegistry registry) {
+    public StorageHealthMonitor(StorageGateway gateway, ChaosService chaos, AlertService alerts, PolicyService policies,
+                                MeterRegistry registry) {
         this.gateway = gateway;
         this.chaos = chaos;
         this.alerts = alerts;
+        this.policies = policies;
         for (StorageType t : StorageType.values()) {
             state.put(t, new Snapshot(t, "STARTING", 0, "not checked yet", null, startedAt, false, 0, "CLOSED"));
             Gauge.builder("filegrid.storage.up", () -> "UP".equals(snapshot(t).status()) ? 1 : 0)
@@ -116,10 +120,24 @@ public class StorageHealthMonitor {
                     "Storage backend " + t + " is DOWN",
                     "Health probe failed: " + detail + ". New writes are routed to each category's fallback storage; "
                             + "files already confirmed on other backends remain available.",
-                    Map.of("storage", t.name(), "detail", detail));
+                    Map.of("storage", t.name(), "detail", detail, "affectedCategories", affectedCategories(t)));
         } else if ("UP".equals(next.status()) && "DOWN".equals(prev.status())) {
             log.info("Storage backend {} recovered", t);
             alerts.resolve("storage-down:" + t);
+        }
+    }
+
+    /** Categories whose live routing policy uses this backend (primary or fallback). Best effort. */
+    private List<String> affectedCategories(StorageType t) {
+        try {
+            return policies.all().values().stream()
+                    .filter(p -> p.primaryStorage() == t || p.fallbackStorage() == t)
+                    .map(p -> p.category().name())
+                    .sorted()
+                    .toList();
+        } catch (Exception e) {
+            log.debug("Could not resolve categories affected by {}: {}", t, e.getMessage());
+            return List.of();
         }
     }
 

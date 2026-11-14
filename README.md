@@ -291,6 +291,30 @@ A single GCM pass over 1 GB cannot be decrypted in constant memory (the JDK buff
 
   Prometheus carries equivalent rules in `observability/prometheus/alerts.yml`.
 
+### Discord alerts (`discord-notifier`)
+
+A small send-only bot (`discord-notifier/`, Python + discord.py) pushes every alert to Discord the moment it is raised, and again when it resolves. FileGrid POSTs each event to the container over the internal `app-net`, authenticated with the generated `ALERT_NOTIFIER_TOKEN`. The container reaches Discord through `egress-net` and publishes no ports.
+
+| Channel | Who can see it | Receives |
+|---|---|---|
+| `#admin-alerts` | role **Admin** | everything except the dispatch-only rules: `STORAGE_DOWN`, `INTEGRITY_FAILURE`, `FAILOVER`, `METER_*`, … |
+| `#dispatch-alerts` | role **Dispatch** | `MANUAL_DISPATCH`, `FAULT_LATENCY`, and `STORAGE_DOWN` when the failed backend is used by `FAULT_RECORDS` |
+
+**Pings:** the channel's role is mentioned for CRITICAL alerts and for every `MANUAL_DISPATCH`. WARNING/INFO alerts and all "resolved" messages are posted silently. Override the dispatch rule list with `DISCORD_DISPATCH_RULES`.
+
+**Setup:**
+1. Create the roles and the two private channels. In each channel, deny `@everyone` View Channel and allow the matching role.
+2. Create the bot in the Discord Developer Portal. Set Installation → Install Link to *None*, then turn Public Bot off. Invite the bot with OAuth2 → URL Generator: scope `bot`, permissions View Channels, Send Messages, Embed Links, Read Message History, Mention Everyone.
+3. Fill the `DISCORD_*` keys in `.env`:
+   - `DISCORD_BOT_TOKEN`;
+   - the server ID;
+   - both channel IDs;
+   - both role IDs.
+
+   Then run `./start.sh`.
+
+On startup the bot logs a check of the setup. It warns if a channel is visible to `@everyone`, if a role can't see its channel, or if the bot lacks permissions. `GET /healthz` inside the container shows the connection state and the sent/failed counters. With the `DISCORD_*` keys empty, the bot runs in a disabled mode that accepts and discards alerts, so the stack works without Discord. Run the routing unit tests with `python -m unittest discover -s discord-notifier`.
+
 ---
 
 ## 9. Statistics & interpretation

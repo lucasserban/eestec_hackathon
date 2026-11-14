@@ -133,6 +133,9 @@ filegrid:
     drone:  { threads: 3,  queue: 50 }
   alerts:
     webhook-url: ${ALERT_WEBHOOK_URL:}
+    # Internal notifier service (discord-notifier container). Empty = disabled.
+    notifier-url: ${ALERT_NOTIFIER_URL:}
+    notifier-token: ${ALERT_NOTIFIER_TOKEN:}
     fault-p95-threshold: 2s
     duplicate-spike-per-minute: 30
     evaluation-interval: 10s

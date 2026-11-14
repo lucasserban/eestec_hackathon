@@ -76,7 +76,8 @@ ensure_env() {
     local key="${BASH_REMATCH[1]}" default="${BASH_REMATCH[2]}"
     grep -qE "^${key}=" .env && continue
     local value="${!key:-$default}"
-    if [[ -z "$value" && "$key" != "ALERT_WEBHOOK_URL" ]]; then
+    # Optional integrations stay empty: they are filled in by hand, never generated.
+    if [[ -z "$value" && "$key" != "ALERT_WEBHOOK_URL" && "$key" != DISCORD_* ]]; then
       value="$(secret_for "$key")"
     fi
     printf '%s=%s\n' "$key" "$value" >> .env
