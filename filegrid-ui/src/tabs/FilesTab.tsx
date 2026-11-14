@@ -324,7 +324,7 @@ function UploadPanel() {
         </div>
       </Card>
 
-      <Card title="Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} active`}
+      <Card title="Transfers" actions={<span className="num text-xs text-ink-3">{mgr.items.filter((i) => i.state !== 'completed').length} active</span>}
         className="flex min-w-0 flex-col lg:h-0 lg:min-h-full" bodyClassName="min-h-0 flex-1 overflow-y-auto">
         {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
           <ul className="max-h-[460px] space-y-3 pr-1 lg:max-h-none">
