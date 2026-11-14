@@ -167,7 +167,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 
       {canAlert && (
         <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} aria-label="Trigger Alert"
-                className="fixed bottom-5 right-5 z-50 h-12! w-12! rounded-full! shadow-lg" />
+                className="fixed bottom-5 right-5 z-40 h-12! w-12! rounded-full! shadow-lg" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
       )}
 
       {!isField() && (
