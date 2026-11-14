@@ -18,7 +18,7 @@ export function Card({ title, subtitle, actions, children, className, bodyClassN
             {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
             {subtitle && <p className="mt-0.5 text-xs text-ink-3">{subtitle}</p>}
           </div>
-          {actions && <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{actions}</div>}
+          {actions && <div className="ml-auto flex grow flex-wrap items-center justify-end gap-2">{actions}</div>}
         </header>
       )}
       <div className={cx(pad ? 'p-4 md:p-6' : '', bodyClassName)}>{children}</div>

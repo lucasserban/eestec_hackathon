@@ -145,7 +145,7 @@ function AlertsCard({ onAlertTriggered }: { onAlertTriggered?: () => void }) {
   return (
     <Card title="Business alerts" subtitle="Storage down · meter errors / duplicate spikes · fault p95 > 2 s · manual dispatch alerts"
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex grow items-center justify-between gap-2">
               <Button variant="primary" icon="alert" className="h-7 px-2.5 text-xs" onClick={() => setManualOpen(true)}>+ Manual Alert</Button>
               <Segmented size="sm" value={active ? 'active' : 'all'} onChange={(v) => setActive(v === 'active')} options={[{ value: 'active', label: 'Active' }, { value: 'all', label: 'History' }]} />
             </div>
