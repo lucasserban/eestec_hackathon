@@ -394,14 +394,26 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<FileView | null>(null)
   const [verifyingId, setVerifyingId] = useState<string | null>(null)
+  const [reconciling, setReconciling] = useState(false)
   const params = new URLSearchParams({ page: String(page), size: '20' })
   if (category) params.set('category', category)
   if (storage) params.set('storage', storage)
   if (region) params.set('region', region)
   if (status) params.set('status', status)
   const files = usePoll<Page<FileView>>(`/api/v1/files?${params}`, 5000)
+  const hasFailover = (files.data?.items ?? []).some((f) => f.failover)
 
   const reset = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { fn(e.target.value); setPage(0) }
+
+  const reconcileNow = async () => {
+    setReconciling(true)
+    try {
+      await api('/api/v1/files/reconcile', { method: 'POST' })
+      files.refresh()
+    } finally {
+      setReconciling(false)
+    }
+  }
 
   const quickDownload = async (e: React.MouseEvent, f: FileView) => {
     e.stopPropagation()
@@ -427,7 +439,16 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
       title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
       subtitle="Instant filter, download and integrity verification across S3, FTP and DB."
       pad={false}
-      actions={<Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>}
+      actions={
+        <div className="flex items-center gap-2">
+          {hasFailover && (
+            <Button variant="ghost" icon="route" busy={reconciling} onClick={() => void reconcileNow()}>
+              Reconcile failover
+            </Button>
+          )}
+          <Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>
+        </div>
+      }
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-card-2 px-4 py-2.5">
         <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>

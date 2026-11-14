@@ -39,15 +39,17 @@ public class FileController {
     private final FileRepository repo;
     private final FileService files;
     private final IngestService ingest;
+    private final FailbackService failback;
     private final Bulkheads bulkheads;
     private final AuditService audit;
     private final TokenService tokens;
 
-    public FileController(FileRepository repo, FileService files, IngestService ingest, Bulkheads bulkheads,
-                          AuditService audit, TokenService tokens) {
+    public FileController(FileRepository repo, FileService files, IngestService ingest, FailbackService failback,
+                          Bulkheads bulkheads, AuditService audit, TokenService tokens) {
         this.repo = repo;
         this.files = files;
         this.ingest = ingest;
+        this.failback = failback;
         this.bulkheads = bulkheads;
         this.audit = audit;
         this.tokens = tokens;
@@ -73,6 +75,12 @@ public class FileController {
     @GetMapping("/stats")
     public Map<String, Object> stats() {
         return repo.stats();
+    }
+
+    /** Manually triggers failback reconciliation of failover files back to their recovered primary storage. */
+    @PostMapping("/reconcile")
+    public FailbackService.ReconcileResult reconcile() {
+        return failback.reconcileNow(Actor.current());
     }
 
     @GetMapping("/{id}")
