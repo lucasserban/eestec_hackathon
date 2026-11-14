@@ -47,6 +47,8 @@ export interface Page<T> {
   page: number
   size: number
   hasMore: boolean
+  total?: number
+  totalPages?: number
 }
 
 export interface Policy {

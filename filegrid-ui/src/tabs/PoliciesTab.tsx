@@ -4,7 +4,7 @@ import { usePoll } from '../hooks'
 import type { Category, Overview, Policy, Storage } from '../types'
 import { CATEGORIES, CATEGORY_LABEL, STORAGES } from '../types'
 import { ago, dateTime } from '../format'
-import { Badge, Button, Card, CategoryTag, ErrorNote, Field, HealthPill, Segmented, Td, Th, Toggle, inputClass } from '../components/ui'
+import { Badge, Button, Card, CategoryTag, ErrorNote, HealthPill, Segmented, Td, Th, Toggle } from '../components/ui'
 import { Icon } from '../components/icons'
 
 interface Recommendation {
@@ -31,7 +31,7 @@ export function PoliciesTab({ overview, onChanged }: { overview?: Overview; onCh
   const ordered = CATEGORIES.map((c) => policies.data?.find((p) => p.category === c)).filter(Boolean) as Policy[]
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6 md:space-y-8">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-base font-semibold">Live routing policies</h1>
         <span className="text-xs text-ink-3">Stored in PostgreSQL, applied by every API replica within ~2 s. No code change, no restart.</span>
@@ -40,7 +40,7 @@ export function PoliciesTab({ overview, onChanged }: { overview?: Overview; onCh
         </span>
       </div>
       {policies.error && <ErrorNote>{policies.error}</ErrorNote>}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-5 md:gap-6 lg:grid-cols-2">
         {ordered.map((p) => (
           <PolicyCard key={`${p.category}-${p.version}`} policy={p} rec={recs.get(p.category)}
                       onSaved={() => { policies.refresh(); history.refresh(); onChanged() }} />
@@ -126,39 +126,56 @@ function PolicyCard({ policy, rec, onSaved }: { policy: Policy; rec?: Recommenda
       actions={saved ? <Badge tone="good" icon="check">applied live</Badge> : null}
     >
       <div className="space-y-4">
-        <Field label="Primary storage">
-          <Segmented<Storage> value={primary} onChange={setPrimary}
-                              options={STORAGES.map((s) => ({ value: s, label: s }))} />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Fallback (automatic failover)">
-            <select className={inputClass} value={fallback} onChange={(e) => setFallback(e.target.value as Storage)}>
-              {STORAGES.filter((s) => s !== primary).map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </Field>
-          <Field label="Retries before failover">
-            <input type="number" min={0} max={5} className={inputClass} value={retries}
-                   onChange={(e) => setRetries(Math.max(0, Math.min(5, Number(e.target.value) || 0)))} />
-          </Field>
-        </div>
-        <Toggle checked={enc} onChange={setEnc} disabled={pii}
-                title={pii ? 'Personal data: encryption is mandatory and cannot be disabled' : undefined}
-                label={<span className="inline-flex items-center gap-1"><Icon name="lock" size={12} /> AES-256-GCM encryption before storage{pii && <span className="text-ink-3"> (mandatory for PII)</span>}</span>} />
-        {rec?.recommended && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-page px-3 py-2 text-[11px] text-ink-2">
-            <Icon name="activity" size={13} className="text-accent" />
-            Analytics recommends <strong className="text-ink">{rec.recommended}</strong>
-            {rec.suggestedFallback && <> with fallback <strong className="text-ink">{rec.suggestedFallback}</strong></>}
-            <Badge>{rec.confidence} confidence</Badge>
-            {rec.recommended !== policy.primaryStorage && (
-              <Button className="ml-auto h-6 px-2" onClick={() => {
-                setPrimary(rec.recommended!)
-                if (rec.suggestedFallback) setFallback(rec.suggestedFallback)
-                void save({ primaryStorage: rec.recommended, fallbackStorage: rec.suggestedFallback ?? (STORAGES.find((s) => s !== rec.recommended) as Storage) })
-              }}>Apply</Button>
-            )}
+        <div className="flex w-full flex-wrap items-center justify-between gap-4 py-1">
+          <div className="flex flex-col items-start gap-1.5 text-left">
+            <span className="text-[11px] uppercase tracking-wide text-ink-3">Primary storage</span>
+            <Segmented<Storage>
+              value={primary}
+              onChange={setPrimary}
+              options={STORAGES.map((s) => ({ value: s, label: s }))}
+            />
           </div>
-        )}
+          <div className="flex flex-col items-start gap-1.5 text-left">
+            <span className="text-[11px] uppercase tracking-wide text-ink-3">Fallback</span>
+            <Segmented<Storage>
+              value={fallback}
+              onChange={setFallback}
+              options={STORAGES.filter((s) => s !== primary).map((s) => ({ value: s, label: s }))}
+            />
+          </div>
+          <div className="flex flex-col items-start gap-1.5 text-left">
+            <span className="text-[11px] uppercase tracking-wide text-ink-3">Retries</span>
+            <Segmented<string>
+              value={String(retries)}
+              onChange={(v) => setRetries(Number(v))}
+              options={['0', '1', '2', '3', '4', '5'].map((n) => ({ value: n, label: n }))}
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle
+            checked={enc}
+            onChange={setEnc}
+            disabled={pii}
+            title={pii ? 'Personal data: encryption is mandatory and cannot be disabled' : undefined}
+            label={<span className="inline-flex items-center gap-1"><Icon name="lock" size={12} /> Encryption{pii && <span className="text-ink-3"> (mandatory)</span>}</span>}
+          />
+          {rec?.recommended && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-page px-3 py-1.5 text-[11px] text-ink-2">
+              <Icon name="activity" size={13} className="text-accent" />
+              Recommended: <strong className="text-ink">{rec.recommended}</strong>
+              {rec.suggestedFallback && <> → <strong className="text-ink">{rec.suggestedFallback}</strong></>}
+              <Badge>{rec.confidence}</Badge>
+              {rec.recommended !== policy.primaryStorage && (
+                <Button className="ml-1 h-6 px-2" onClick={() => {
+                  setPrimary(rec.recommended!)
+                  if (rec.suggestedFallback) setFallback(rec.suggestedFallback)
+                  void save({ primaryStorage: rec.recommended, fallbackStorage: rec.suggestedFallback ?? (STORAGES.find((s) => s !== rec.recommended) as Storage) })
+                }}>Apply</Button>
+              )}
+            </div>
+          )}
+        </div>
         <ErrorNote>{error}</ErrorNote>
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] text-ink-3">Updated {ago(policy.updatedAt)} by {policy.updatedBy}</span>

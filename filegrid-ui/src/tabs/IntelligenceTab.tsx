@@ -68,7 +68,7 @@ export function IntelligenceTab() {
   const summary = usePoll<Summary>('/api/v1/analytics/summary', 15000)
   const s = summary.data
   return (
-    <div className={cx('space-y-6 transition-opacity', summary.loading && s && 'opacity-90')}>
+    <div className={cx('space-y-7 md:space-y-10 transition-opacity', summary.loading && s && 'opacity-90')}>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-base font-semibold">Business & grid intelligence</h1>
         <span className="text-xs text-ink-3">Computed from the last 24 h of measured operations (live traffic + benchmarks) and the meter data itself.</span>
