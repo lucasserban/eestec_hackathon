@@ -267,7 +267,7 @@ function UploadPanel() {
 
   return (
     <div className="grid gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-      <Card title="Upload" subtitle="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
+      <Card title="Upload" info="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Category">
@@ -320,7 +320,7 @@ function UploadPanel() {
             <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 512), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 512 MB</Button>
           </div>
           <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)}
-                  label={<span>Unstable field link <span className="text-ink-3">— randomly kills 30% of chunk transfers</span></span>} />
+                  label="Unstable field link" info="Randomly kills 30% of chunk transfers." />
         </div>
       </Card>
 
@@ -338,6 +338,25 @@ function UploadPanel() {
 
 function stateTone(s: UploadItem['state']) {
   return s === 'completed' ? 'good' : s === 'failed' ? 'crit' : s === 'offline' || s === 'retrying' ? 'warn' : s === 'paused' ? 'neutral' : 'accent'
+}
+
+function CopySha({ sha }: { sha: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      title={`${sha} (click to copy)`}
+      onClick={() => {
+        void navigator.clipboard?.writeText(sha).then(() => {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1200)
+        })
+      }}
+      className="font-mono text-ink-3 hover:text-ink"
+    >
+      sha256 {sha.slice(0, 12)}…{copied && <span className="ml-2 text-accent">copied</span>}
+    </button>
+  )
 }
 
 function UploadRow({ it }: { it: UploadItem }) {
@@ -375,7 +394,7 @@ function UploadRow({ it }: { it: UploadItem }) {
           <StorageTag storage={it.fileView.storageBackend} />
           {it.fileView.encrypted && <Badge tone="accent" icon="lock">encrypted</Badge>}
           {it.fileView.traceId && <button type="button" className="text-accent hover:underline" onClick={() => setTraceOpen(true)}>timeline</button>}
-          <span className="font-mono text-ink-3" title={it.fileView.originalSha256}>sha256 {it.fileView.originalSha256.slice(0, 12)}…</span>
+          <CopySha sha={it.fileView.originalSha256} />
         </div>
       )}
       {it.fileView?.traceId && (
@@ -584,10 +603,8 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
                 <Td><span className="num text-ink-2">{dateTime(f.createdAt)}</span></Td>
                 <Td right>
                   <span className="inline-flex items-center gap-1">
-                    <Button className="h-6 px-2 text-[11px]" icon="download" onClick={(e) => void quickDownload(e, f)}>
-                      Download
-                    </Button>
-                    <Button className="h-6 px-2 text-[11px]" variant="ghost" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
+                    <Button className="h-6 px-2 text-[11px]" icon="download" title="Download" aria-label="Download" onClick={(e) => void quickDownload(e, f)} />
+                    <Button className="h-6 px-2 text-[11px]" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
                       Verify
                     </Button>
                   </span>
