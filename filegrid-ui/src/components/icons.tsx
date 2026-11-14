@@ -10,6 +10,7 @@ const paths: Record<string, string> = {
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
   alert: 'M12 9v4m0 4h.01M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 4v-5m0-3h.01',
+  menu: 'M4 7h16M4 12h16M4 17h16',
   check: 'm5 12 5 5 9-10',
   checkCircle: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-12.5 0 2.5 2.5 5-5',
   x: 'M6 6l12 12M18 6 6 18',

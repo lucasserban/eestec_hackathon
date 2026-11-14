@@ -99,6 +99,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
 function Shell({ onLogout }: { onLogout: () => void }) {
   const [tab, setTab] = useState<TabId>(readHash)
   const [alertModal, setAlertModal] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const overview = usePoll<Overview>('/api/v1/metrics/overview', 3000)
   const role = currentRole()
   const canAlert = canViewObservability()
@@ -112,6 +113,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const go = (t: TabId) => {
     window.location.hash = t
     setTab(t)
+    setMenuOpen(false)
   }
 
   const ov = overview.data
@@ -126,7 +128,11 @@ function Shell({ onLogout }: { onLogout: () => void }) {
               <div className="text-sm font-semibold text-ink">FileGrid</div>
             </div>
           </div>
-          <div className="ml-auto flex items-center gap-3">
+          <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
+                  className="ml-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
+            <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
+          </button>
+          <div className="flex w-full flex-wrap items-center justify-end gap-3 md:ml-auto md:w-auto">
             {ov && !isField() && <span className="hidden font-mono text-xs text-ink-3 lg:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
             {overview.error && <Badge tone="crit" icon="wifiOff">API unreachable</Badge>}
             {canAlert && (
@@ -138,10 +144,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             <Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button>
           </div>
         </div>
-        <nav className="mx-auto flex max-w-6xl justify-between gap-3 overflow-x-auto px-4 sm:px-8 md:px-14 lg:px-20" aria-label="Sections">
+        <nav id="main-nav" className={cx('mx-auto max-w-6xl flex-col gap-1 px-4 pb-2 sm:px-8 md:flex md:flex-row md:justify-between md:gap-3 md:overflow-x-auto md:px-14 md:pb-0 lg:px-20', menuOpen ? 'flex' : 'hidden')} aria-label="Sections">
           {visibleTabs().map((t) => (
             <button key={t.id} type="button" onClick={() => go(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-                    className={cx('inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-sm font-medium transition-colors',
+                    className={cx('inline-flex w-full items-center gap-2 whitespace-nowrap border-b-0 border-l-2 px-3.5 py-3 text-sm font-medium transition-colors md:w-auto md:border-b-2 md:border-l-0',
                       tab === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}>
               <Icon name={t.icon} size={16} /> {t.label}
             </button>
