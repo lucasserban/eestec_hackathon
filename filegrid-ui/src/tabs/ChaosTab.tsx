@@ -76,7 +76,7 @@ function SimulatorCard({ onChanged }: { onChanged: () => void }) {
   const after = dupResult?.ledgerAfter as Record<string, number> | undefined
 
   return (
-    <Card title="Smart-meter simulator" subtitle="Sends readings through the gateway with an API key, like a real device"
+    <Card title="Smart-meter simulator" info="Sends readings through the gateway with an API key, like a real device"
           actions={sim.data && (sim.data.reachable ? <Badge tone="good" icon="checkCircle">connected</Badge> : <Badge tone="crit" icon="xCircle">unreachable</Badge>)}>
       <div className="space-y-4">
         <Field label="Meter readings">
