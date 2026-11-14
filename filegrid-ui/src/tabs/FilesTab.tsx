@@ -528,14 +528,6 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
           onChange={reset(setQ)}
           aria-label="Search by file name"
         />
-        <input
-          type="date"
-          className={selectFilterClass}
-          value={dateFilter}
-          onChange={reset(setDateFilter)}
-          aria-label="Filter by date"
-          title="Filter by upload date"
-        />
         <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
           <option value="">All manual categories</option>
           {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
@@ -553,6 +545,14 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
           <option value="AVAILABLE">Available</option>
           <option value="CORRUPTED">Corrupted</option>
         </select>
+        <input
+          type="date"
+          className={selectFilterClass}
+          value={dateFilter}
+          onChange={reset(setDateFilter)}
+          aria-label="Filter by date"
+          title="Filter by upload date"
+        />
         {(q || dateFilter || category || storage || region || status) && (
           <Button
             variant="ghost"
