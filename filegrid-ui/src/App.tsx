@@ -121,29 +121,33 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   return (
     <div className="min-h-full">
       <header className="sticky top-0 z-40 border-b border-line bg-page/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-8 md:px-14 lg:px-20">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-8 md:flex-wrap md:px-14 lg:px-20">
+          <div className="flex shrink-0 items-center gap-3">
             <img src="/ppc_logo.png" alt="PPC" className="h-8 w-auto object-contain" />
             <div className="border-l border-line pl-3 leading-tight">
               <div className="text-sm font-semibold text-ink">FileGrid</div>
             </div>
           </div>
-          <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
-                  className="order-2 inline-flex h-9 w-9 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
-            <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
-          </button>
-          <div className="contents md:ml-auto md:flex md:items-center md:gap-3">
+          <div className="ml-auto flex min-w-0 items-center gap-2 md:gap-3">
             {ov && !isField() && <span className="hidden font-mono text-xs text-ink-3 lg:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
-            {overview.error && <span className="order-1 ml-auto md:order-none md:ml-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>}
+            {overview.error && (
+              <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>
+            )}
             {canAlert && (
               <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} className="hidden md:inline-flex">
                 Trigger Alert
               </Button>
             )}
-            <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0">
-              <Badge tone={roleTone}>{currentUser()} · {role}</Badge>
-            </span>
-            <Button variant="ghost" icon="logout" onClick={onLogout} className={cx('order-1', overview.error ? '' : 'ml-auto', 'md:order-none md:ml-0')}>Sign out</Button>
+            <span className="hidden md:inline-flex"><Badge tone={roleTone}>{currentUser()} · {role}</Badge></span>
+            <Button variant="ghost" icon="logout" onClick={onLogout} className="hidden md:inline-flex">Sign out</Button>
+            <Button variant="secondary" icon="logout" onClick={onLogout} title={`Sign out (${currentUser()} · ${role})`} aria-label={`Sign out ${currentUser()}`}
+                    className="min-w-0 max-w-[10rem] md:hidden">
+              <span className="truncate">{currentUser()}</span>
+            </Button>
+            <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
+              <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
+            </button>
           </div>
         </div>
         <nav id="main-nav" className={cx('mx-auto max-w-6xl flex-col gap-1 px-4 pb-2 sm:px-8 md:flex md:flex-row md:justify-between md:gap-3 md:overflow-x-auto md:px-14 md:pb-0 lg:px-20', menuOpen ? 'flex' : 'hidden')} aria-label="Sections">
