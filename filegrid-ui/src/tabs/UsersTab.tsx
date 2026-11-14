@@ -77,7 +77,7 @@ export function UsersTab() {
         </form>
       </Card>
 
-      <Card title="Users & Role Assignment" subtitle="Change roles, reset passwords or disable accounts live. Bootstrap admin (.env) is always active." pad={false}>
+      <Card title="Users & Role Assignment" pad={false}>
         <table className="w-full text-left text-xs">
           <thead>
             <tr><Th>User</Th><Th>Role</Th><Th>Permissions</Th><Th>Status</Th><Th>Created</Th><Th>Actions</Th></tr>

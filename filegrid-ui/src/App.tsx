@@ -20,7 +20,7 @@ const ALL_TABS: { id: TabId; label: string; icon: IconName; roles: AppRole[] }[]
   { id: 'observability', label: 'Observability', icon: 'activity', roles: ['DISPATCH', 'ADMIN'] },
   { id: 'intelligence', label: 'Business & Grid', icon: 'map', roles: ['DISPATCH', 'ADMIN'] },
   { id: 'policies', label: 'Policies', icon: 'route', roles: ['ADMIN'] },
-  { id: 'chaos', label: 'Demo & Chaos', icon: 'zap', roles: ['ADMIN'] },
+  { id: 'chaos', label: 'Demo Tools', icon: 'zap', roles: ['ADMIN'] },
   { id: 'users', label: 'Users & Roles', icon: 'lock', roles: ['ADMIN'] },
 ]
 
