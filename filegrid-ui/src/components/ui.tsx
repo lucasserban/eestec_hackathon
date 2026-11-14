@@ -7,15 +7,25 @@ export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(' ')
 }
 
-export function Card({ title, subtitle, actions, children, className, bodyClassName, pad = true }: {
-  title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; pad?: boolean
+export function Card({ title, subtitle, info, actions, children, className, bodyClassName, pad = true }: {
+  title?: ReactNode; subtitle?: ReactNode; info?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; pad?: boolean
 }) {
   return (
     <section className={cx('rounded-2xl border border-line bg-card shadow-sm', className)}>
       {(title || actions) && (
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5 md:px-6 md:py-4">
           <div className="min-w-0">
-            {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
+            {title && (
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base font-semibold text-ink">{title}</h2>
+                {info && (
+                  <span className="group relative inline-flex" tabIndex={0} aria-label={typeof info === 'string' ? info : undefined}>
+                    <Icon name="info" size={15} className="text-ink-3 group-hover:text-ink group-focus:text-ink" />
+                    <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-20 ml-2 hidden w-64 -translate-y-1/2 rounded-md border border-line bg-card px-2.5 py-1.5 text-xs font-normal text-ink-2 shadow-lg group-hover:block group-focus:block">{info}</span>
+                  </span>
+                )}
+              </div>
+            )}
             {subtitle && <p className="mt-0.5 text-xs text-ink-3">{subtitle}</p>}
           </div>
           {actions && <div className="ml-auto flex grow flex-wrap items-center justify-end gap-2">{actions}</div>}

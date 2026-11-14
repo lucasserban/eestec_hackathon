@@ -486,7 +486,7 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   return (
     <Card
       title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
-      subtitle="Instant filter, download and integrity verification across S3, FTP and DB."
+      info="Instant filter, download and integrity verification across S3, FTP and DB."
       pad={false}
       actions={
         <div className="flex items-center gap-2">
