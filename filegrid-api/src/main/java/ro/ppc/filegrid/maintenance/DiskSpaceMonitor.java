@@ -41,9 +41,26 @@ public class DiskSpaceMonitor {
     public DiskSpaceMonitor(AlertService alerts, FileGridProperties props, MeterRegistry registry) {
         this.alerts = alerts;
         this.path = Path.of(props.upload().stagingDir()).toAbsolutePath();
+        sampleDisk();
         Gauge.builder("filegrid.disk.free.bytes", () -> lastFree).tag("volume", "staging")
                 .description("Free bytes on the Docker disk holding the staging and storage volumes").register(registry);
         Gauge.builder("filegrid.disk.total.bytes", () -> lastTotal).tag("volume", "staging").register(registry);
+        Gauge.builder("filegrid.disk.free.ratio", () -> lastTotal > 0 ? (double) lastFree / lastTotal : 1.0)
+                .tag("volume", "staging")
+                .description("Ratio (0..1) of free disk space on the staging volume").register(registry);
+    }
+
+    private boolean sampleDisk() {
+        try {
+            Files.createDirectories(path);
+            FileStore store = Files.getFileStore(path);
+            lastFree = store.getUsableSpace();
+            lastTotal = store.getTotalSpace();
+            return true;
+        } catch (IOException e) {
+            log.warn("Could not read free space of {}: {}", path, e.getMessage());
+            return false;
+        }
     }
 
     static Level assess(long free, long total) {

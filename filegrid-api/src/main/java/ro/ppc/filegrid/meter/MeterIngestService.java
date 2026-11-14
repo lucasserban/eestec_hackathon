@@ -73,6 +73,7 @@ public class MeterIngestService {
     private final IngestService ingest;
     private final OperationRecorder ops;
     private final TraceRecorder trace;
+    private final MeterRegistry registry;
     private final Counter duplicates;
 
     public MeterIngestService(ObjectMapper mapper, JdbcTemplate jdbc, IngestService ingest, OperationRecorder ops,
@@ -82,6 +83,7 @@ public class MeterIngestService {
         this.ingest = ingest;
         this.ops = ops;
         this.trace = trace;
+        this.registry = registry;
         this.duplicates = Counter.builder("filegrid.meter.duplicates")
                 .description("Duplicate meter submissions blocked by the idempotency ledger").register(registry);
     }
@@ -222,6 +224,7 @@ public class MeterIngestService {
                         WHERE idempotency_key = ? AND status = 'PENDING'""", stored.id(), key);
                 if (n != 1) throw new IllegalStateException("idempotency claim lost for " + key);
             });
+            recordGridMetrics(r);
             return new Result("CREATED", false, rec.id(), key, rec.storageBackend().name(), rec.createdAt());
         } catch (RuntimeException e) {
             // Release the claim so the meter's retry can store the reading (zero loss).
@@ -258,6 +261,54 @@ public class MeterIngestService {
         return jdbc.queryForList("""
                 SELECT file_id, meter_id, region, reading_ts, kwh, voltage, anomaly_flag, anomaly_reason, received_at
                 FROM meter_readings ORDER BY received_at DESC LIMIT ?""", limit);
+    }
+
+    private void recordGridMetrics(Reading r) {
+        String reg = r.region();
+        Counter.builder("filegrid.grid.readings")
+                .description("Ingested smart meter readings by region and anomaly status")
+                .tag("region", reg)
+                .tag("anomaly", Boolean.toString(r.anomalyFlag()))
+                .register(registry)
+                .increment();
+        Counter.builder("filegrid.grid.kwh")
+                .description("Total metered energy in kWh by region")
+                .baseUnit("kwh")
+                .tag("region", reg)
+                .register(registry)
+                .increment(r.kwh().doubleValue());
+        double v = r.voltage().doubleValue();
+        if (v < 207.0) {
+            Counter.builder("filegrid.grid.voltage.violations")
+                    .description("EN 50160 voltage violations (<207V undervoltage or >253V overvoltage)")
+                    .tag("region", reg)
+                    .tag("type", "undervoltage")
+                    .register(registry)
+                    .increment();
+        } else if (v > 253.0) {
+            Counter.builder("filegrid.grid.voltage.violations")
+                    .description("EN 50160 voltage violations (<207V undervoltage or >253V overvoltage)")
+                    .tag("region", reg)
+                    .tag("type", "overvoltage")
+                    .register(registry)
+                    .increment();
+        }
+        if (r.maxCurrentA() != null && r.maxCurrentA().doubleValue() > 40.0) {
+            Counter.builder("filegrid.grid.overcurrent")
+                    .description("Meter readings with peak phase current above 40 A")
+                    .tag("region", reg)
+                    .register(registry)
+                    .increment();
+        }
+        if (r.anomalyFlag()) {
+            String reason = (r.anomalyReason() == null || r.anomalyReason().isBlank()) ? "UNSPECIFIED" : r.anomalyReason();
+            Counter.builder("filegrid.grid.anomalies")
+                    .description("Meter anomaly flags by region and reason")
+                    .tag("region", reg)
+                    .tag("reason", reason)
+                    .register(registry)
+                    .increment();
+        }
     }
 
     private static String text(JsonNode n, String field) {
