@@ -6,8 +6,8 @@ ENV PYTHONUNBUFFERED=1 \
 # Standard library only — no third-party dependencies to install.
 WORKDIR /app
 COPY simulator.py /app/simulator.py
-RUN useradd --system --no-create-home simulator
-USER simulator
+RUN useradd --system --uid 10002 --no-create-home simulator
+USER 10002
 
 EXPOSE 8090
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \

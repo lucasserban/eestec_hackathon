@@ -9,8 +9,8 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY notifier.py routing.py watchdog.py /app/
 
-RUN useradd --system --no-create-home notifier
-USER notifier
+RUN useradd --system --uid 10003 --no-create-home notifier
+USER 10003
 
 EXPOSE 8095
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \

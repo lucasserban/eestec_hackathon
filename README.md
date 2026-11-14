@@ -29,18 +29,19 @@
 
 ## 1. Quick start
 
-**Prerequisites:** Docker Engine 24+ with Compose v2 (Docker Desktop on Windows/macOS; on Windows run from WSL2 or Git Bash). ~6 GB free RAM, ports 80/443 free (or set `HTTPS_PORT`/`HTTP_PORT`).
+**Prerequisites:** Docker Engine 24+ (Docker Desktop on Windows/macOS; on Windows run from WSL2 or Git Bash). ~8 GB free RAM, ports 80/443 free (or set `HTTPS_PORT`/`HTTP_PORT`). Nothing else: `start.sh` downloads pinned, checksum-verified `k3d` (and `kubectl` if missing) into `./.bin`.
 
 ```bash
 git clone <repo> && cd eestec_hackathon
-./start.sh                       # build + start everything
+./start.sh                       # build + deploy everything to a local Kubernetes cluster
 ```
 
 `start.sh` will:
 
 1. create `.env` from `.env.example`, filling **every secret with a fresh random value generated on your machine** (passwords, 256-bit AES master key, JWT key, device API key). `.env` is git-ignored — no secret ever lives in the repository;
-2. run `docker compose up --build -d`;
-3. wait until the HTTPS gateway answers, export the local CA as `./filegrid-ca.crt` and print the URLs and the generated admin credentials.
+2. create a one-node [k3d](https://k3d.io) cluster, build the five images and load them into it;
+3. deploy the whole stack (API, gateway, UI, PostgreSQL ×2, MinIO, FTP, Prometheus, Grafana, simulator, Discord notifier) and wait until it is ready;
+4. export the local CA as `./filegrid-ca.crt` and print the URLs and the generated admin credentials.
 
 | What | Where |
 |---|---|
@@ -51,16 +52,36 @@ git clone <repo> && cd eestec_hackathon
 The certificate is issued by a CA generated at first start. Accept the browser warning once, or import `filegrid-ca.crt` as a trusted authority.
 
 ```bash
-./start.sh --scale 3             # 3 load-balanced API replicas (no code/config change)
+./start.sh --status              # pods and autoscaler state
+./start.sh --scale 3             # keep at least 3 API pods (autoscaling 3..6)
+./start.sh --autoscale 2:5       # custom autoscaling range (default 1:6)
 ./scripts/smoke-test.sh          # quick end-to-end smoke check (≈30 s)
 ./scripts/security-test.sh       # live security, RBAC, JWT, PII & tamper audit suite
 ./scripts/speed-test.sh          # live concurrency, streaming throughput & S3/FTP/DB speed test
 ./scripts/validate-spec.sh       # full FileGrid PPC.pdf §2.1–§5 compliance validator
-./start.sh --down                # stop (data kept)       ./start.sh --reset   # stop + wipe volumes
+./start.sh --down                # DELETE the cluster and all data
 HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
 ```
 
-Once `.env` exists, plain `docker compose up --build -d [--scale filegrid-api=3]` works too.
+### Autoscaling and load balancing (Kubernetes mode)
+
+* The **API** (`filegrid-api`) is a Deployment behind a headless Service with a HorizontalPodAutoscaler: **1–6 pods**, scaling on CPU (60 % of the 500 m request) and memory (820 Mi per pod). It scales up by 2 pods per 30 s and down by 1 pod per 2 min after a 10-minute calm period, and pods get up to 330 s to finish in-flight transfers before they stop. The cap of 6 keeps the pools (40 + 24 connections per pod) inside the PostgreSQL connection limits.
+* The **gateway** (nginx) resolves the API's pod IPs through cluster DNS and balances per request with `least_conn`; it autoscales 1–3, the UI 1–2.
+* PostgreSQL ×2, MinIO, FTP, Prometheus and Grafana are single instances on persistent volumes. Only the stateless tier scales out. Chunked uploads are staged on a volume shared by all API pods (single-node cluster).
+* Storage backends only accept traffic from the API (NetworkPolicy), like the internal networks in Compose.
+* Locally the gateway sees the cluster load balancer's address instead of the real client IP (a Docker Desktop/k3d limitation), so audit logs and login throttling cannot tell clients apart there.
+
+### Docker Compose mode
+
+The same stack still runs without Kubernetes (no autoscaling):
+
+```bash
+./start.sh --compose                  # build + start
+./start.sh --compose --scale 3        # 3 fixed API replicas
+./start.sh --compose --down           # stop (data kept)      --reset: stop + wipe volumes
+```
+
+Both modes use the same ports; stop one before starting the other. Once `.env` exists, plain `docker compose up --build -d [--scale filegrid-api=3]` works too.
 
 ---
 

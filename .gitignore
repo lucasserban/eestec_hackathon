@@ -28,3 +28,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Downloaded k3d/kubectl binaries (start.sh)
+.bin/
