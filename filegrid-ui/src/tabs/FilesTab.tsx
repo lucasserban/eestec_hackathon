@@ -266,7 +266,7 @@ function UploadPanel() {
   }
 
   return (
-    <div className="grid gap-5 md:gap-7 lg:grid-cols-[1.15fr_0.85fr]">
+    <div className="grid gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
       <Card title="Upload" subtitle="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -325,7 +325,7 @@ function UploadPanel() {
       </Card>
 
       <Card title="Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} active`}
-        className="flex flex-col lg:h-0 lg:min-h-full" bodyClassName="min-h-0 flex-1 overflow-y-auto">
+        className="flex min-w-0 flex-col lg:h-0 lg:min-h-full" bodyClassName="min-h-0 flex-1 overflow-y-auto">
         {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
           <ul className="max-h-[460px] space-y-3 pr-1 lg:max-h-none">
             {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
