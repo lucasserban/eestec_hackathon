@@ -12,12 +12,13 @@ FROM eclipse-temurin:21-jre
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system filegrid \
- && useradd --system --gid filegrid --home-dir /app --shell /usr/sbin/nologin filegrid \
+ && groupadd --system --gid 10001 filegrid \
+ && useradd --system --uid 10001 --gid filegrid --home-dir /app --shell /usr/sbin/nologin filegrid \
  && mkdir -p /app /data/staging \
  && chown -R filegrid:filegrid /app /data
 WORKDIR /app
 COPY --from=build /filegrid-api.jar /app/filegrid-api.jar
-USER filegrid
+# Numeric id: Kubernetes runAsNonRoot cannot verify a user given by name.
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/filegrid-api.jar"]

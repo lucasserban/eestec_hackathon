@@ -83,6 +83,7 @@ T="$(api -X POST "$BASE/api/v1/files/$FID/download-ticket" | jget url)"
 step "6. Live policy change + failover"
 ORIG="$(api "$BASE/api/v1/policies/FAULT_RECORDS")"; OP="$(echo "$ORIG" | jget primaryStorage)"; OF="$(echo "$ORIG" | jget fallbackStorage)"
 api -X PUT -H 'Content-Type: application/json' -d '{"primaryStorage":"FTP","fallbackStorage":"DB"}' "$BASE/api/v1/policies/FAULT_RECORDS" > /dev/null
+sleep 3   # every API replica caches routing policies for up to 2 s
 R="$(curl -sS "${TLS[@]}" -H "X-API-Key: $FILEGRID_API_KEY" -F category=FAULT_RECORDS -F region=Muntenia -F severity=LOW -F "file=@$TMP/chunk" "$BASE/api/v1/files")"
 [[ "$(echo "$R" | jget storageBackend)" == FTP ]] && ok "policy switched to FTP without restart — new file stored on FTP" || bad "policy change not applied: $R"
 api -X PUT -H 'Content-Type: application/json' -d '{"down":true}' "$BASE/api/v1/chaos/storage/FTP" > /dev/null; sleep 3
