@@ -52,11 +52,11 @@ export function UsersTab() {
   }
 
   return (
-    <div className="grid gap-5 md:gap-7 lg:grid-cols-[360px_1fr]">
+    <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-7 lg:grid-cols-[360px_1fr]">
       <Card title="New user" subtitle="Only ADMIN can create users and assign roles (FIELD, DISPATCH, ADMIN).">
         <form onSubmit={create} className="space-y-3">
           <Field label="Username">
-            <input className={inputClass} placeholder="e.g. teren_dobrogea or dispecer1" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+            <input className={inputClass} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
           <Field label="Password" hint="At least 8 characters">
             <input className={inputClass} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
@@ -77,7 +77,7 @@ export function UsersTab() {
         </form>
       </Card>
 
-      <Card title="Users & Role Assignment" subtitle="Change roles, reset passwords or disable accounts live. Bootstrap admin (.env) is always active." pad={false}>
+      <Card title="Users & Role Assignment" pad={false}>
         <table className="w-full text-left text-xs">
           <thead>
             <tr><Th>User</Th><Th>Role</Th><Th>Permissions</Th><Th>Status</Th><Th>Created</Th><Th>Actions</Th></tr>

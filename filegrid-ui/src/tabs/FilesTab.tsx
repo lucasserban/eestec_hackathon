@@ -266,8 +266,8 @@ function UploadPanel() {
   }
 
   return (
-    <div className="grid gap-5 md:gap-7 lg:grid-cols-[1.15fr_0.85fr]">
-      <Card title="Upload" subtitle="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
+    <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+      <Card title="Upload" info="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Category">
@@ -320,13 +320,14 @@ function UploadPanel() {
             <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 512), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 512 MB</Button>
           </div>
           <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)}
-                  label={<span>Unstable field link <span className="text-ink-3">— randomly kills 30% of chunk transfers</span></span>} />
+                  label="Unstable field link" info="Randomly kills 30% of chunk transfers." />
         </div>
       </Card>
 
-      <Card title="Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} active`}>
+      <Card title="Transfers" actions={<span className="num text-xs text-ink-3">{mgr.items.filter((i) => i.state !== 'completed').length} active</span>}
+        className="flex min-w-0 flex-col lg:h-0 lg:min-h-full" bodyClassName="min-h-0 flex-1 overflow-y-auto">
         {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
-          <ul className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
+          <ul className="max-h-[460px] space-y-3 pr-1 lg:max-h-none">
             {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
           </ul>
         )}
@@ -337,6 +338,25 @@ function UploadPanel() {
 
 function stateTone(s: UploadItem['state']) {
   return s === 'completed' ? 'good' : s === 'failed' ? 'crit' : s === 'offline' || s === 'retrying' ? 'warn' : s === 'paused' ? 'neutral' : 'accent'
+}
+
+function CopySha({ sha }: { sha: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      title={`${sha} (click to copy)`}
+      onClick={() => {
+        void navigator.clipboard?.writeText(sha).then(() => {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1200)
+        })
+      }}
+      className="font-mono text-ink-3 hover:text-ink"
+    >
+      sha256 {sha.slice(0, 12)}…{copied && <span className="ml-2 text-accent">copied</span>}
+    </button>
+  )
 }
 
 function UploadRow({ it }: { it: UploadItem }) {
@@ -374,7 +394,7 @@ function UploadRow({ it }: { it: UploadItem }) {
           <StorageTag storage={it.fileView.storageBackend} />
           {it.fileView.encrypted && <Badge tone="accent" icon="lock">encrypted</Badge>}
           {it.fileView.traceId && <button type="button" className="text-accent hover:underline" onClick={() => setTraceOpen(true)}>timeline</button>}
-          <span className="font-mono text-ink-3" title={it.fileView.originalSha256}>sha256 {it.fileView.originalSha256.slice(0, 12)}…</span>
+          <CopySha sha={it.fileView.originalSha256} />
         </div>
       )}
       {it.fileView?.traceId && (
@@ -485,7 +505,7 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   return (
     <Card
       title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
-      subtitle="Instant filter, download and integrity verification across S3, FTP and DB."
+      info="Instant filter, download and integrity verification across S3, FTP and DB."
       pad={false}
       actions={
         <div className="flex items-center gap-2">
@@ -508,14 +528,6 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
           onChange={reset(setQ)}
           aria-label="Search by file name"
         />
-        <input
-          type="date"
-          className={selectFilterClass}
-          value={dateFilter}
-          onChange={reset(setDateFilter)}
-          aria-label="Filter by date"
-          title="Filter by upload date"
-        />
         <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
           <option value="">All manual categories</option>
           {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
@@ -533,6 +545,14 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
           <option value="AVAILABLE">Available</option>
           <option value="CORRUPTED">Corrupted</option>
         </select>
+        <input
+          type="date"
+          className={selectFilterClass}
+          value={dateFilter}
+          onChange={reset(setDateFilter)}
+          aria-label="Filter by date"
+          title="Filter by upload date"
+        />
         {(q || dateFilter || category || storage || region || status) && (
           <Button
             variant="ghost"
@@ -583,10 +603,8 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
                 <Td><span className="num text-ink-2">{dateTime(f.createdAt)}</span></Td>
                 <Td right>
                   <span className="inline-flex items-center gap-1">
-                    <Button className="h-6 px-2 text-[11px]" icon="download" onClick={(e) => void quickDownload(e, f)}>
-                      Download
-                    </Button>
-                    <Button className="h-6 px-2 text-[11px]" variant="ghost" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
+                    <Button className="h-6 px-2 text-[11px]" icon="download" title="Download" aria-label="Download" onClick={(e) => void quickDownload(e, f)} />
+                    <Button className="h-6 px-2 text-[11px]" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
                       Verify
                     </Button>
                   </span>
