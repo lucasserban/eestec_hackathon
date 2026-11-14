@@ -100,6 +100,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [tab, setTab] = useState<TabId>(readHash)
   const [alertModal, setAlertModal] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [confirmOut, setConfirmOut] = useState(false)
   const overview = usePoll<Overview>('/api/v1/metrics/overview', 3000)
   const role = currentRole()
   const canAlert = canViewObservability()
@@ -133,17 +134,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {overview.error && (
               <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>
             )}
-            {canAlert && (
-              <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} className="hidden md:inline-flex">
-                Trigger Alert
-              </Button>
-            )}
-            <span className="hidden md:inline-flex"><Badge tone={roleTone}>{currentUser()} · {role}</Badge></span>
-            <Button variant="ghost" icon="logout" onClick={onLogout} className="hidden md:inline-flex">Sign out</Button>
-            <Button variant="secondary" icon="logout" onClick={onLogout} title={`Sign out (${currentUser()} · ${role})`} aria-label={`Sign out ${currentUser()}`}
-                    className="min-w-0 max-w-[10rem] md:hidden">
-              <span className="truncate">{currentUser()}</span>
-            </Button>
+            <button type="button" onClick={() => setConfirmOut(true)} title="Sign out" aria-label={`Signed in as ${currentUser()} (${role}). Sign out`}
+                    className="min-w-0 max-w-[11rem] overflow-hidden rounded-md md:max-w-none">
+              <Badge tone={roleTone} icon="logout">{currentUser()} · {role}</Badge>
+            </button>
             <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
               <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
@@ -161,9 +155,19 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </nav>
       </header>
 
+      <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Sign out?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-2">You are signed in as {currentUser()} ({role}).</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirmOut(false)}>Cancel</Button>
+            <Button variant="primary" icon="logout" onClick={onLogout}>Sign out</Button>
+          </div>
+        </div>
+      </Modal>
+
       {canAlert && (
         <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} aria-label="Trigger Alert"
-                className="fixed bottom-5 right-5 z-50 h-12! w-12! rounded-full! shadow-lg md:hidden" />
+                className="fixed bottom-5 right-5 z-50 h-12! w-12! rounded-full! shadow-lg" />
       )}
 
       {!isField() && (
