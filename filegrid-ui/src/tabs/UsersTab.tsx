@@ -56,7 +56,7 @@ export function UsersTab() {
       <Card title="New user" subtitle="Only ADMIN can create users and assign roles (FIELD, DISPATCH, ADMIN).">
         <form onSubmit={create} className="space-y-3">
           <Field label="Username">
-            <input className={inputClass} placeholder="e.g. teren_dobrogea or dispecer1" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+            <input className={inputClass} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
           <Field label="Password" hint="At least 8 characters">
             <input className={inputClass} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
