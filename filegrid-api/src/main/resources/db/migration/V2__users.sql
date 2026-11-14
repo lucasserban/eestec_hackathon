@@ -6,7 +6,7 @@ CREATE TABLE app_users (
     id            BIGSERIAL PRIMARY KEY,
     username      TEXT        NOT NULL,
     password_hash TEXT        NOT NULL,          -- BCrypt, never the plain password
-    role          TEXT        NOT NULL CHECK (role IN ('FIELD', 'DISPATCH', 'ADMIN', 'USER')),
+    role          TEXT        NOT NULL CHECK (role IN ('USER', 'ADMIN')),
     enabled       BOOLEAN     NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by    TEXT        NOT NULL
