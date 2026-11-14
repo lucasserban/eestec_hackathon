@@ -20,6 +20,7 @@ public class ClusterLock {
 
     public static final long ALERT_EVALUATOR = 7_243_001L;
     public static final long RETENTION = 7_243_002L;
+    public static final long FAILBACK = 7_243_003L;
 
     private final JdbcTemplate jdbc;
 
