@@ -93,7 +93,11 @@ public class AlertEvaluator {
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT count(*) FILTER (WHERE status = 'ERROR') AS errors, count(*) AS total
                 FROM operation_log
-                WHERE category = 'METER_READINGS' AND operation = 'ingest' AND ts > now() - interval '60 seconds'""");
+                WHERE category = 'METER_READINGS' AND operation = 'ingest'
+                  AND ts > greatest(
+                      now() - interval '60 seconds',
+                      coalesce((SELECT max(resolved_at) FROM alerts WHERE dedupe_key = 'meter-errors'), '-infinity'::timestamptz)
+                  )""");
         long errors = ((Number) row.get("errors")).longValue();
         long total = ((Number) row.get("total")).longValue();
         if (errors > 0) {
@@ -115,7 +119,10 @@ public class AlertEvaluator {
         Long dups = jdbc.queryForObject("""
                 SELECT count(*) FROM operation_log
                 WHERE category = 'METER_READINGS' AND operation = 'ingest' AND status = 'DUPLICATE'
-                  AND ts > now() - interval '60 seconds'""", Long.class);
+                  AND ts > greatest(
+                      now() - interval '60 seconds',
+                      coalesce((SELECT max(resolved_at) FROM alerts WHERE dedupe_key = 'meter-duplicates'), '-infinity'::timestamptz)
+                  )""", Long.class);
         long n = dups == null ? 0 : dups;
         if (n > duplicateSpikePerMinute) {
             Long persistedDuplicates = jdbc.queryForObject("""
@@ -138,7 +145,10 @@ public class AlertEvaluator {
                 SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95, count(*) AS n
                 FROM operation_log
                 WHERE category = 'FAULT_RECORDS' AND operation = 'ingest' AND status = 'SUCCESS'
-                  AND ts > now() - interval '5 minutes'""");
+                  AND ts > greatest(
+                      now() - interval '5 minutes',
+                      coalesce((SELECT max(resolved_at) FROM alerts WHERE dedupe_key = 'fault-latency'), '-infinity'::timestamptz)
+                  )""");
         long n = ((Number) row.get("n")).longValue();
         Number p95 = (Number) row.get("p95");
         if (n >= 3 && p95 != null && p95.doubleValue() > faultP95ThresholdMs) {
