@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ro.ppc.filegrid.common.ClusterLock;
 import ro.ppc.filegrid.config.FileGridProperties;
+import ro.ppc.filegrid.simulator.SimulationService;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,13 +30,16 @@ public class AlertEvaluator {
     private final JdbcTemplate jdbc;
     private final AlertService alerts;
     private final ClusterLock lock;
+    private final SimulationService simulation;
     private final double faultP95ThresholdMs;
     private final int duplicateSpikePerMinute;
 
-    public AlertEvaluator(JdbcTemplate jdbc, AlertService alerts, ClusterLock lock, FileGridProperties props) {
+    public AlertEvaluator(JdbcTemplate jdbc, AlertService alerts, ClusterLock lock, SimulationService simulation,
+                          FileGridProperties props) {
         this.jdbc = jdbc;
         this.alerts = alerts;
         this.lock = lock;
+        this.simulation = simulation;
         this.faultP95ThresholdMs = props.alerts().faultP95Threshold().toMillis();
         this.duplicateSpikePerMinute = props.alerts().duplicateSpikePerMinute();
     }
@@ -46,8 +50,35 @@ public class AlertEvaluator {
             safely("meter-errors", this::meterErrors);
             safely("meter-duplicates", this::meterDuplicates);
             safely("fault-latency", this::faultLatency);
+            safely("meter-ingest-stopped", this::meterIngestStopped);
             safely("quiet-events", () -> alerts.resolveQuiet("FAILOVER", 300));
         });
+    }
+
+    /**
+     * Platform-wide silence: meter readings were flowing and none has been stored for 60 s
+     * (gateway/API/storage path broken, or meters can't reach FileGrid). Skipped while the
+     * simulator is deliberately OFF. A drop in only ONE region is a grid matter instead
+     * (GRID_READINGS_LOW, for dispatch).
+     */
+    void meterIngestStopped() {
+        Map<String, Object> row = jdbc.queryForMap("""
+                SELECT count(*) FILTER (WHERE received_at > now() - interval '60 seconds') AS last_minute,
+                       count(*) FILTER (WHERE received_at <= now() - interval '60 seconds') AS before
+                FROM meter_readings WHERE received_at > now() - interval '11 minutes'""");
+        long lastMinute = ((Number) row.get("last_minute")).longValue();
+        long before = ((Number) row.get("before")).longValue();
+        boolean deliberatelyOff = "OFF".equals(simulation.current().meterMode());
+        if (lastMinute == 0 && before >= 30 && !deliberatelyOff) {
+            alerts.raise("METER_INGEST_STOPPED", "meter-ingest-stopped", AlertService.Severity.CRITICAL,
+                    "No meter readings stored for 60 s — ingestion stopped",
+                    "Meter readings were arriving (" + before + " in the previous 10 min) but none has been stored in "
+                            + "the last 60 s, in any region. Check the gateway, the filegrid-api replicas, the metadata "
+                            + "database and the meter storage backend. Meters keep unacknowledged readings and retry.",
+                    Map.of("storedLast60s", lastMinute, "storedPrevious10min", before));
+        } else if (lastMinute > 0 || deliberatelyOff) {
+            alerts.resolve("meter-ingest-stopped");
+        }
     }
 
     private void safely(String name, Runnable r) {

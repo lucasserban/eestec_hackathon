@@ -27,6 +27,7 @@ import discord
 from aiohttp import web
 
 from routing import ADMIN, DISPATCH, parse_rules, render, route
+from watchdog import Watchdog, parse_probes, service_alert
 
 logging.basicConfig(level=os.getenv("NOTIFIER_LOG_LEVEL", "INFO"),
                     format='{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}')
@@ -54,6 +55,8 @@ PORT = int(os.getenv("NOTIFIER_PORT", "8095"))
 DISPATCH_RULES = parse_rules(os.getenv("DISCORD_DISPATCH_RULES"))
 QUEUE_MAX = int(os.getenv("NOTIFIER_QUEUE_MAX", "1000"))
 MAX_ATTEMPTS = 5
+PROBES = parse_probes(os.getenv("NOTIFIER_PROBES"))
+PROBE_INTERVAL_S = float(os.getenv("NOTIFIER_PROBE_INTERVAL_SECONDS", "15"))
 
 ENABLED = bool(BOT_TOKEN and GUILD_ID and CHANNELS[ADMIN] and CHANNELS[DISPATCH])
 
@@ -65,6 +68,7 @@ class Notifier:
         self.state = "disabled" if not ENABLED else "connecting"
         self.stats = {"received": 0, "sent": 0, "failed": 0, "discarded": 0, "rejected": 0}
         self.client: discord.Client | None = None
+        self.watchdog = Watchdog(started_at=asyncio.get_running_loop().time())
         if ENABLED:
             intents = discord.Intents.none()
             intents.guilds = True  # non-privileged: needed to resolve channels/roles and check permissions
@@ -100,7 +104,42 @@ class Notifier:
                                  status=202)
 
     async def handle_health(self, _request: web.Request) -> web.Response:
-        return web.json_response({"status": "UP", "discord": self.state, "queued": self.queue.qsize(), **self.stats})
+        return web.json_response({"status": "UP", "discord": self.state, "queued": self.queue.qsize(), **self.stats,
+                                  "watchdog": self.watchdog.status()})
+
+    # ---------------------------------------------------------------- watchdog
+    async def probe_loop(self) -> None:
+        """Probes every service on app-net; SERVICE_DOWN / recovery go to #admin-alerts."""
+        if not PROBES:
+            return
+        log.info("Watchdog probing %s every %.0f s", ", ".join(PROBES), PROBE_INTERVAL_S)
+        timeout = aiohttp.ClientTimeout(total=5)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            while True:
+                names = list(PROBES)
+                results = await asyncio.gather(*(self._probe(session, PROBES[n]) for n in names))
+                for name, (ok, error) in zip(names, results):
+                    url = PROBES[name]
+                    event = self.watchdog.record(name, ok, asyncio.get_running_loop().time(), error)
+                    if event:
+                        log.warning("Watchdog: %s %s (%s)", name, "DOWN" if event == "RAISED" else "recovered", error)
+                        if ENABLED and self.state != "login_failed":
+                            alert = service_alert(event, name, url, error, self.watchdog.failures(name))
+                            try:
+                                self.queue.put_nowait(alert)
+                            except asyncio.QueueFull:
+                                log.error("Queue full — dropping watchdog alert for %s", name)
+                await asyncio.sleep(PROBE_INTERVAL_S)
+
+    @staticmethod
+    async def _probe(session: aiohttp.ClientSession, url: str) -> tuple[bool, str]:
+        try:
+            async with session.get(url, allow_redirects=False) as r:
+                if r.status < 400:
+                    return True, ""
+                return False, f"HTTP {r.status}"
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            return False, type(e).__name__ + (f": {e}" if str(e) else "")
 
     # ------------------------------------------------------------- Discord side
     async def on_ready(self) -> None:
@@ -189,6 +228,7 @@ async def main() -> None:
     log.info("Listening on :%d (discord %s)", PORT, "enabled" if ENABLED else "DISABLED — set DISCORD_* in .env")
     if not NOTIFIER_TOKEN:
         log.error("ALERT_NOTIFIER_TOKEN is empty — every alert will be rejected")
+    probes = asyncio.create_task(n.probe_loop())  # noqa: F841 — keeps a reference so it isn't garbage-collected
 
     if n.client is None:
         await asyncio.Event().wait()

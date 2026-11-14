@@ -7,7 +7,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
-COPY notifier.py routing.py /app/
+COPY notifier.py routing.py watchdog.py /app/
 
 RUN useradd --system --no-create-home notifier
 USER notifier

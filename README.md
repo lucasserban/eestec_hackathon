@@ -288,8 +288,31 @@ A single GCM pass over 1 GB cannot be decrypted in constant memory (the JDK buff
   | `FAULT_LATENCY` | FAULT_RECORDS p95 > 2 s over 5 min |
   | `INTEGRITY_FAILURE` | any failed verification |
   | `FAILOVER` | primary storage rejects writes (auto-resolves) |
+  | `METER_INGEST_STOPPED` | readings were flowing, then none stored for 60 s in any region (skipped while the simulator is OFF) |
+  | `DISK_SPACE_LOW` | < 15 % free (CRITICAL < 5 %) on the Docker disk holding staging + storage volumes |
+  | `SERVICE_DOWN` | a container fails 3 health probes in a row. Raised by the Discord notifier's own watchdog, so it still works when the API is down; not shown in the UI |
+  | `MANUAL_DISPATCH` | raised by an operator from the UI |
 
-  Prometheus carries equivalent rules in `observability/prometheus/alerts.yml`.
+  **Grid alerts** (`GRID_*`, for dispatch) come from the uploaded data itself. They are evaluated every minute per region, on one elected replica (`GridAlertEvaluator`). Each one compares the last 5 min with that region's own baseline (absolute share **and** ≥ 3× the usual share), so a region that is always slightly noisy doesn't alert all the time:
+
+  | Rule | Fires when |
+  |---|---|
+  | `GRID_VOLTAGE` | ≥ 5 % of readings outside EN 50160 (< 207 V / > 253 V); CRITICAL ≥ 15 % |
+  | `GRID_OVERCURRENT` | ≥ 2 % of readings with a phase current > 40 A (peak over the reading's samples); CRITICAL ≥ 10 % |
+  | `GRID_CONSUMPTION_SPIKE` | ≥ 5 % of readings above the region's μ+3σ kWh (24 h), independent of meter flags |
+  | `GRID_TAMPER` | a meter reports `TAMPER_DETECTED` ≥ 2× within an hour (CRITICAL for ≥ 5 meters) |
+  | `GRID_READINGS_LOW` | a region sends < 40 % of its usual readings (CRITICAL < 15 %) while other regions are normal: possible outage / comms loss there |
+  | `GRID_READINGS_HIGH` | a region sends > 3× its usual readings (storm, mass retries) |
+  | `GRID_FAULT_CLUSTER` | ≥ max(5, 3× usual) HIGH/CRITICAL fault records from one region in 15 min |
+
+  **Demo:** make one region's data anomalous for a while (admin, audited). For example:
+  ```bash
+  curl -sk -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+    -d '{"region":"Dobrogea","type":"VOLTAGE_SAG","durationSeconds":300}' https://localhost/api/v1/simulator/grid-event
+  ```
+  Types: `VOLTAGE_SAG`, `OVERCURRENT`, `CONSUMPTION_SPIKE`, `SILENCE` (the region's meters stop reporting) and `CLEAR`. The alert fires within about 1–2 minutes.
+
+  Prometheus carries equivalent rules in `observability/prometheus/alerts.yml` for the original platform rules.
 
 ### Discord alerts (`discord-notifier`)
 
@@ -297,10 +320,13 @@ A small send-only bot (`discord-notifier/`, Python + discord.py) pushes every al
 
 | Channel | Who can see it | Receives |
 |---|---|---|
-| `#admin-alerts` | role **Admin** | everything except the dispatch-only rules: `STORAGE_DOWN`, `INTEGRITY_FAILURE`, `FAILOVER`, `METER_*`, … |
-| `#dispatch-alerts` | role **Dispatch** | `MANUAL_DISPATCH`, `FAULT_LATENCY`, and `STORAGE_DOWN` when the failed backend is used by `FAULT_RECORDS` |
+| `#admin-alerts` | role **Admin** | the state of the **platform**: `STORAGE_DOWN`, `DISK_SPACE_LOW`, `SERVICE_DOWN`, `METER_INGEST_STOPPED`, `METER_ERRORS`, `FAULT_LATENCY`, `FAILOVER`, `INTEGRITY_FAILURE`, … |
+| `#dispatch-alerts` | role **Dispatch** | what the **data** says about the grid: every `GRID_*` rule + `MANUAL_DISPATCH` |
+| none | role **Field** | no alerts |
 
-**Pings:** the channel's role is mentioned for CRITICAL alerts and for every `MANUAL_DISPATCH`. WARNING/INFO alerts and all "resolved" messages are posted silently. Override the dispatch rule list with `DISCORD_DISPATCH_RULES`.
+**Pings:** the channel's role is mentioned for CRITICAL alerts and for every `MANUAL_DISPATCH`. WARNING/INFO alerts and all "resolved" messages are posted silently. Add rules to dispatch with `DISCORD_DISPATCH_RULES`; `GRID_*` rules always go there.
+
+**Watchdog:** every 15 s the notifier probes `filegrid-api`, `gateway`, `filegrid-ui`, `simulator`, `prometheus` and `grafana` on `app-net`. After 3 consecutive failures it posts `SERVICE_DOWN` to `#admin-alerts`, and it posts again when the service recovers. It does this itself, so it still works when the API is down. Nothing alerts during the first 3 minutes after start-up unless a service has already been seen healthy. Override the probe list with `NOTIFIER_PROBES="name=url,…"`, or set it to `none`.
 
 **Setup:**
 1. Create the roles and the two private channels. In each channel, deny `@everyone` View Channel and allow the matching role.
@@ -313,7 +339,7 @@ A small send-only bot (`discord-notifier/`, Python + discord.py) pushes every al
 
    Then run `./start.sh`.
 
-On startup the bot logs a check of the setup. It warns if a channel is visible to `@everyone`, if a role can't see its channel, or if the bot lacks permissions. `GET /healthz` inside the container shows the connection state and the sent/failed counters. With the `DISCORD_*` keys empty, the bot runs in a disabled mode that accepts and discards alerts, so the stack works without Discord. Run the routing unit tests with `python -m unittest discover -s discord-notifier`.
+On startup the bot logs a check of the setup. It warns if a channel is visible to `@everyone`, if a role can't see its channel, or if the bot lacks permissions. `GET /healthz` inside the container shows the connection state, the sent/failed counters and the watchdog status. With the `DISCORD_*` keys empty, the bot runs in a disabled mode that accepts and discards alerts, so the stack works without Discord. Run the routing unit tests with `python -m unittest discover -s discord-notifier`.
 
 ---
 
