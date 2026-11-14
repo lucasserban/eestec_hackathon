@@ -13,6 +13,8 @@ FileGrid PPC — Smart Meter & Field Device Simulator (Python standard library o
     GET  /control/status
     POST /control/mode        {"meterMode": "OFF|NORMAL|STORM", "faultMode": "OFF|NORMAL|STORM"}
     POST /control/duplicates  {"count": 50}   -> replays acknowledged readings verbatim
+    POST /control/grid-event  {"region": "Dobrogea", "type": "VOLTAGE_SAG|OVERCURRENT|CONSUMPTION_SPIKE|SILENCE|CLEAR",
+                               "durationSeconds": 300}  -> makes one region's data anomalous (dispatch alert demo)
 """
 from __future__ import annotations
 
@@ -177,6 +179,41 @@ def build_fleet(n: int, rng: random.Random) -> list[Meter]:
     return fleet
 
 
+# --------------------------------------------------------------------------------------
+# Demo grid events: make the data itself anomalous in one region for a while, so the
+# dispatch (GRID_*) alerts can be shown live. Driven by POST /control/grid-event.
+# --------------------------------------------------------------------------------------
+GRID_EVENT_TYPES = ("VOLTAGE_SAG", "OVERCURRENT", "CONSUMPTION_SPIKE", "SILENCE")
+GRID_EVENT_MAX_S = 1800
+_grid_events: dict[str, tuple[str, float]] = {}   # region -> (type, monotonic deadline)
+_grid_lock = threading.Lock()
+
+
+def active_grid_event(region: str) -> str | None:
+    with _grid_lock:
+        ev = _grid_events.get(region)
+        if ev is None:
+            return None
+        if time.monotonic() >= ev[1]:
+            del _grid_events[region]
+            return None
+        return ev[0]
+
+
+def set_grid_event(region: str, kind: str, duration_s: float) -> None:
+    with _grid_lock:
+        if kind == "CLEAR":
+            _grid_events.pop(region, None)
+        else:
+            _grid_events[region] = (kind, time.monotonic() + duration_s)
+
+
+def grid_events_status() -> dict:
+    now = time.monotonic()
+    with _grid_lock:
+        return {r: {"type": t, "remainingSeconds": round(d - now)} for r, (t, d) in _grid_events.items() if d > now}
+
+
 def make_reading(m: Meter, rng: random.Random) -> dict:
     m.clock += timedelta(minutes=15)
     ts = m.clock
@@ -185,6 +222,8 @@ def make_reading(m: Meter, rng: random.Random) -> dict:
     kwh = load_kw * 0.25
     voltage = rng.gauss(230.0, 5.0 if m.region == "Dobrogea" else 3.0)
     anomaly, reason = False, None
+    current_factor = 1.0      # spikes draw proportionally more current
+    overcurrent_a = None      # forced phase current during an OVERCURRENT grid event
 
     roll = rng.random()
     if m.region == "Dobrogea" and roll < 0.035:            # long rural feeders + wind variability
@@ -192,11 +231,23 @@ def make_reading(m: Meter, rng: random.Random) -> dict:
     elif m.region == "Banat" and roll < 0.012:             # industrial capacitor banks
         voltage, anomaly, reason = rng.uniform(254, 259), True, "OVERVOLTAGE"
     elif m.region == "Muntenia" and roll < 0.010:          # dense urban load, illegal connections
-        kwh, anomaly, reason = kwh * rng.uniform(4, 8), True, "CONSUMPTION_SPIKE"
+        current_factor = rng.uniform(4, 8)
+        kwh, anomaly, reason = kwh * current_factor, True, "CONSUMPTION_SPIKE"
     elif roll < 0.002:
         anomaly, reason = True, "TAMPER_DETECTED"
     elif m.region == "Dobrogea" and 10 <= hour <= 15 and roll < 0.02:
         kwh, anomaly, reason = 0.0, True, "REVERSE_POWER_FLOW"  # prosumer PV export
+
+    # Demo grid events (POST /control/grid-event) affect a share of the region's readings.
+    event = active_grid_event(m.region)
+    if event == "VOLTAGE_SAG" and rng.random() < 0.4:
+        voltage, anomaly, reason = rng.uniform(185, 200), True, "VOLTAGE_SAG"
+    elif event == "OVERCURRENT" and rng.random() < 0.25:
+        overcurrent_a, anomaly, reason = rng.uniform(45, 75), True, "OVERCURRENT"
+    elif event == "CONSUMPTION_SPIKE" and rng.random() < 0.3:
+        current_factor = rng.uniform(5, 9)
+        kwh, anomaly, reason = load_kw * 0.25 * current_factor, True, "CONSUMPTION_SPIKE"
+
     if not anomaly and (voltage < 207 or voltage > 253):
         anomaly, reason = True, "VOLTAGE_SAG" if voltage < 207 else "OVERVOLTAGE"
 
@@ -206,7 +257,8 @@ def make_reading(m: Meter, rng: random.Random) -> dict:
         samples.append({
             "t": i,
             "v": [round(voltage + rng.gauss(0, 0.8), 1) for _ in range(3)],
-            "i": [round(load_kw * 1000 / 230 / 3 * rng.uniform(0.9, 1.1), 2) for _ in range(3)],
+            "i": [round((overcurrent_a if overcurrent_a else load_kw * current_factor * 1000 / 230 / 3)
+                        * rng.uniform(0.9, 1.1), 2) for _ in range(3)],
             "pf": round(rng.uniform(0.86, 0.99), 3),
         })
     return {
@@ -312,6 +364,8 @@ class MeterEngine:
                 credit -= 1.0
                 m = self.fleet[self.next_meter]
                 self.next_meter = (self.next_meter + 1) % len(self.fleet)
+                if active_grid_event(m.region) == "SILENCE":
+                    continue  # this region's meters are unreachable (outage / comms loss)
                 body = json.dumps(make_reading(m, self.rng), separators=(",", ":")).encode()
                 with STATS.lock:
                     STATS.generated += 1
@@ -520,6 +574,7 @@ def status_payload() -> dict:
             "faultsFailed": STATS.faults_failed,
             "errors": dict(STATS.errors),
             "lastError": STATS.last_error,
+            "gridEvents": grid_events_status(),
             "startedAt": STARTED.isoformat(),
             "target": BASE_URL,
         }
@@ -568,6 +623,21 @@ class ControlHandler(BaseHTTPRequestHandler):
                 FAULTS.mode = str(fault).upper()
             jlog(logging.INFO, "mode changed", meterMode=METERS.mode, faultMode=FAULTS.mode)
             return self._json(200, status_payload())
+        if self.path == "/control/grid-event":
+            b = self._body()
+            region = next((n for n, _, _ in REGIONS if n.lower() == str(b.get("region", "")).strip().lower()), None)
+            kind = str(b.get("type", "")).strip().upper()
+            if region is None:
+                return self._json(400, {"error": f"region must be one of {[n for n, _, _ in REGIONS]}"})
+            if kind not in GRID_EVENT_TYPES + ("CLEAR",):
+                return self._json(400, {"error": f"type must be one of {GRID_EVENT_TYPES + ('CLEAR',)}"})
+            try:
+                duration = max(30, min(int(b.get("durationSeconds", 300)), GRID_EVENT_MAX_S))
+            except (TypeError, ValueError):
+                return self._json(400, {"error": "durationSeconds must be an integer"})
+            set_grid_event(region, kind, duration)
+            jlog(logging.INFO, "grid event", region=region, type=kind, durationSeconds=duration)
+            return self._json(200, {"gridEvents": grid_events_status()})
         if self.path == "/control/duplicates":
             count = max(1, min(int(self._body().get("count", 50)), 1000))
             res = METERS.replay_duplicates(count)

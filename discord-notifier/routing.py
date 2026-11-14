@@ -4,11 +4,14 @@ Pure routing + formatting logic for the FileGrid Discord notifier.
 No Discord / network imports here, so it can be unit-tested anywhere
 (`python -m unittest discover -s discord-notifier`).
 
-Routing (agreed with the team):
-  #dispatch-alerts : MANUAL_DISPATCH, FAULT_LATENCY (+ future FAULT_* rules),
-                     and STORAGE_DOWN when the failed backend is used by FAULT_RECORDS
-  #admin-alerts    : everything else (STORAGE_DOWN always, INTEGRITY_FAILURE, FAILOVER,
-                     METER_*, security/audit rules, ...)
+Routing (by role):
+  FIELD            : no alerts.
+  #dispatch-alerts : what the uploaded DATA says about the grid: every GRID_* rule
+                     (voltage, currents, consumption spikes, tamper, too few / too many
+                     readings per region, fault-record clusters) + MANUAL_DISPATCH.
+  #admin-alerts    : the state of the PLATFORM: everything else (STORAGE_DOWN,
+                     DISK_SPACE_LOW, SERVICE_DOWN, METER_INGEST_STOPPED, METER_ERRORS,
+                     FAULT_LATENCY, FAILOVER, INTEGRITY_FAILURE, ...).
 
 Ping policy (proof of concept):
   The channel's role is mentioned when a RAISED alert is CRITICAL, or when it is a
@@ -23,8 +26,8 @@ from dataclasses import dataclass
 ADMIN = "admin"
 DISPATCH = "dispatch"
 
-DEFAULT_DISPATCH_RULES = frozenset({"MANUAL_DISPATCH", "FAULT_LATENCY", "FAULT_ERRORS", "FAULT_UNREADABLE"})
-DISPATCH_CATEGORY = "FAULT_RECORDS"
+DEFAULT_DISPATCH_RULES = frozenset({"MANUAL_DISPATCH"})
+DISPATCH_PREFIX = "GRID_"
 PING_RULES = frozenset({"MANUAL_DISPATCH"})
 
 COLORS = {"CRITICAL": 0xD32F2F, "WARNING": 0xF57C00, "INFO": 0x1976D2, "RESOLVED": 0x2E7D32}
@@ -45,7 +48,7 @@ class Delivery:
 
 
 def parse_rules(raw: str | None) -> frozenset[str]:
-    """Optional override, e.g. DISCORD_DISPATCH_RULES="MANUAL_DISPATCH,FAULT_LATENCY"."""
+    """Extra rules (besides GRID_*) for dispatch, e.g. DISCORD_DISPATCH_RULES="MANUAL_DISPATCH,FAULT_LATENCY"."""
     if raw is None or not raw.strip():
         return DEFAULT_DISPATCH_RULES
     return frozenset(r.strip().upper() for r in raw.split(",") if r.strip())
@@ -69,17 +72,8 @@ def route(alert: dict, dispatch_rules: frozenset[str] = DEFAULT_DISPATCH_RULES) 
     severity = _upper(alert.get("severity"))
     event = _upper(alert.get("event")) or "RAISED"
 
-    if rule in dispatch_rules:
-        channels = [DISPATCH]
-    elif rule == "STORAGE_DOWN":
-        affected = _details(alert).get("affectedCategories") or []
-        affected = {_upper(c) for c in affected} if isinstance(affected, list) else set()
-        channels = [ADMIN, DISPATCH] if DISPATCH_CATEGORY in affected else [ADMIN]
-    else:
-        channels = [ADMIN]
-
-    ping = should_ping(rule, severity, event)
-    return [Delivery(c, ping) for c in channels]
+    channel = DISPATCH if rule.startswith(DISPATCH_PREFIX) or rule in dispatch_rules else ADMIN
+    return [Delivery(channel, should_ping(rule, severity, event))]
 
 
 def _truncate(s: str, n: int) -> str:

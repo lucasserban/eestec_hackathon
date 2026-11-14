@@ -50,8 +50,20 @@ public class MeterIngestService {
     private static final Pattern METER_FORMAT = Pattern.compile("[A-Za-z0-9._-]{3,64}");
     private static final int STALE_CLAIM_SECONDS = 60;
 
+    /**
+     * @param maxCurrentA    highest phase current over the reading's samples (A), null if none were sent
+     * @param minPowerFactor lowest power factor over the samples, null if none were sent
+     */
     public record Reading(String meterId, String region, Instant timestamp, BigDecimal kwh, BigDecimal voltage,
-                          boolean anomalyFlag, String anomalyReason) {}
+                          boolean anomalyFlag, String anomalyReason, BigDecimal maxCurrentA, BigDecimal minPowerFactor) {
+
+        public Reading(String meterId, String region, Instant timestamp, BigDecimal kwh, BigDecimal voltage,
+                       boolean anomalyFlag, String anomalyReason) {
+            this(meterId, region, timestamp, kwh, voltage, anomalyFlag, anomalyReason, null, null);
+        }
+    }
+
+    private static final int MAX_SAMPLES = 2000;
 
     public record Result(String status, boolean duplicate, UUID fileId, String idempotencyKey, String storage,
                          Instant receivedAt) {}
@@ -104,7 +116,41 @@ public class MeterIngestService {
         }
         boolean anomaly = n.path("anomalyFlag").asBoolean(false);
         String reason = text(n, "anomalyReason");
-        return new Reading(meterId, region, timestamp, kwh, voltage, anomaly, reason == null ? null : truncate(reason, 200));
+        BigDecimal[] electrical = electrical(n.path("samples"));
+        return new Reading(meterId, region, timestamp, kwh, voltage, anomaly, reason == null ? null : truncate(reason, 200),
+                electrical[0], electrical[1]);
+    }
+
+    /**
+     * Peak phase current and minimum power factor over the reading's samples
+     * ({@code samples[].i[]} in A, {@code samples[].pf}). Optional and lenient:
+     * malformed or absent samples yield nulls, never a rejected reading.
+     */
+    static BigDecimal[] electrical(JsonNode samples) {
+        double maxI = Double.NaN;
+        double minPf = Double.NaN;
+        if (samples != null && samples.isArray()) {
+            int seen = 0;
+            for (JsonNode s : samples) {
+                if (++seen > MAX_SAMPLES) break;
+                JsonNode currents = s.path("i");
+                if (currents.isArray()) {
+                    for (JsonNode c : currents) {
+                        double v = c.asDouble();
+                        if (c.isNumber() && v >= 0 && v < 100_000) {
+                            maxI = Double.isNaN(maxI) ? v : Math.max(maxI, v);
+                        }
+                    }
+                }
+                JsonNode pf = s.path("pf");
+                if (pf.isNumber() && pf.asDouble() >= 0 && pf.asDouble() <= 1) {
+                    minPf = Double.isNaN(minPf) ? pf.asDouble() : Math.min(minPf, pf.asDouble());
+                }
+            }
+        }
+        return new BigDecimal[]{
+                Double.isNaN(maxI) ? null : BigDecimal.valueOf(maxI).setScale(2, java.math.RoundingMode.HALF_UP),
+                Double.isNaN(minPf) ? null : BigDecimal.valueOf(minPf).setScale(3, java.math.RoundingMode.HALF_UP)};
     }
 
     public String idempotencyKey(Reading r, String header) {
@@ -158,6 +204,8 @@ public class MeterIngestService {
         attrs.put("readingTimestamp", r.timestamp().toString());
         attrs.put("kwh", r.kwh());
         attrs.put("voltage", r.voltage());
+        if (r.maxCurrentA() != null) attrs.put("maxCurrentA", r.maxCurrentA());
+        if (r.minPowerFactor() != null) attrs.put("minPowerFactor", r.minPowerFactor());
         if (r.anomalyFlag()) attrs.put("anomaly", r.anomalyReason() == null ? true : r.anomalyReason());
         String name = r.meterId() + "_" + r.timestamp().toString().replace(":", "") + ".json";
         try {
@@ -165,9 +213,10 @@ public class MeterIngestService {
                     "application/json", ReplayableSource.ofBytes(body), r.region(), null, attrs, actor, key), stored -> {
                 jdbc.update("""
                         INSERT INTO meter_readings (file_id, idempotency_key, meter_id, region, reading_ts, kwh, voltage,
-                                                    anomaly_flag, anomaly_reason)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", stored.id(), key, r.meterId(), r.region(),
-                        Timestamp.from(r.timestamp()), r.kwh(), r.voltage(), r.anomalyFlag(), r.anomalyReason());
+                                                    anomaly_flag, anomaly_reason, max_current_a, min_power_factor)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", stored.id(), key, r.meterId(), r.region(),
+                        Timestamp.from(r.timestamp()), r.kwh(), r.voltage(), r.anomalyFlag(), r.anomalyReason(),
+                        r.maxCurrentA(), r.minPowerFactor());
                 int n = jdbc.update("""
                         UPDATE ingest_receipts SET status = 'COMMITTED', file_id = ?, committed_at = now()
                         WHERE idempotency_key = ? AND status = 'PENDING'""", stored.id(), key);
