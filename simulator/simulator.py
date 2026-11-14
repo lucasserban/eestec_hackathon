@@ -101,9 +101,9 @@ def _conn() -> http.client.HTTPConnection:
     c = getattr(_local, "conn", None)
     if c is None:
         if _HTTPS:
-            c = http.client.HTTPSConnection(_HOST, _PORT, context=SSL_CTX, timeout=15)
+            c = http.client.HTTPSConnection(_HOST, _PORT, context=SSL_CTX, timeout=30)
         else:
-            c = http.client.HTTPConnection(_HOST, _PORT, timeout=15)
+            c = http.client.HTTPConnection(_HOST, _PORT, timeout=30)
         _local.conn = c
     return c
 
@@ -129,6 +129,9 @@ def request(method: str, path: str, body: bytes | None = None, headers: dict | N
             r = c.getresponse()
             data = r.read()
             return r.status, {k.lower(): v for k, v in r.getheaders()}, data
+        except TimeoutError:
+            _drop_conn()
+            raise
         except (http.client.HTTPException, OSError):
             _drop_conn()
             if attempt == 1:
@@ -156,8 +159,18 @@ class Meter:
 
 
 def build_fleet(n: int, rng: random.Random) -> list[Meter]:
+    # Add a unique per-process boot offset (seconds + microseconds) so restarting the
+    # simulator against an existing database volume never collides with previously stored
+    # (meter_id, reading_ts) pairs during normal traffic. Duplicate replay still replays
+    # acknowledged payloads verbatim.
+    boot_rng = random.SystemRandom()
+    boot_offset = timedelta(
+        seconds=boot_rng.randint(1, 899),
+        microseconds=boot_rng.randint(1, 999999),
+    )
     start = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(hours=24)
     start -= timedelta(minutes=start.minute % 15)
+    start += boot_offset
     fleet, counters = [], {code: 0 for _, code, _ in REGIONS}
     for _ in range(n):
         r = rng.random()
@@ -173,7 +186,7 @@ def build_fleet(n: int, rng: random.Random) -> list[Meter]:
             region=name,
             peak_kw=max(0.4, rng.gauss(base, 0.7)),
             power_quality=rng.random() < 0.3,
-            clock=start + timedelta(minutes=15 * rng.randint(0, 3)),
+            clock=start + timedelta(minutes=15 * rng.randint(0, 3), microseconds=counters[code]),
             firmware=rng.choice(["4.2.1", "4.2.3", "5.0.0"]),
         ))
     return fleet
@@ -264,7 +277,7 @@ def make_reading(m: Meter, rng: random.Random) -> dict:
     return {
         "meterId": m.meter_id,
         "region": m.region,
-        "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "kwh": round(kwh, 4),
         "voltage": round(voltage, 2),
         "anomalyFlag": anomaly,
@@ -381,8 +394,19 @@ class MeterEngine:
 
     def _schedule_retry(self, p: Pending, reason: str) -> None:
         p.attempt += 1
-        delay = min(10.0, 0.25 * (2 ** min(p.attempt, 6))) * random.uniform(0.6, 1.4)
+        delay = min(15.0, 1.0 * (2 ** min(p.attempt, 5))) * random.uniform(0.8, 1.3)
         p.due = time.monotonic() + delay
+        # Refresh timestamp on retry so a timeout whose original request eventually finished
+        # on the server never turns into an unintended duplicate spike. Explicit duplicate
+        # testing is done via replay_duplicates() (/control/duplicates).
+        try:
+            payload = json.loads(p.body)
+            ts = datetime.now(timezone.utc) + timedelta(microseconds=random.SystemRandom().randint(1, 999999))
+            payload["timestamp"] = ts.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            p.body = json.dumps(payload, separators=(",", ":")).encode()
+            p.reading_id = f"{payload.get('meterId', 'meter')}@{payload['timestamp']}"
+        except Exception:
+            pass
         with self.heap_lock:
             heapq.heappush(self.retry_heap, p)
         with STATS.lock:
@@ -406,10 +430,12 @@ class MeterEngine:
                     else:
                         STATS.created += 1
                 self.acked.append((p.reading_id, p.body))
-            elif status == 409 and b"DUPLICATE_READING" in data:
-                with STATS.lock:
-                    STATS.duplicates += 1
-            elif status in (409, 429, 500, 502, 503, 504):
+            elif status == 409:
+                # Either DUPLICATE_READING or IN_PROGRESS (already being processed by the server) — do not retry
+                if b"DUPLICATE_READING" in data:
+                    with STATS.lock:
+                        STATS.duplicates += 1
+            elif status in (429, 500, 502, 503, 504):
                 STATS.error(f"HTTP_{status}", data.decode(errors="replace"))
                 self._schedule_retry(p, f"HTTP {status}")
             else:
