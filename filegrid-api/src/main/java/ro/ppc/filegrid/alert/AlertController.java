@@ -3,6 +3,8 @@ package ro.ppc.filegrid.alert;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -81,11 +83,78 @@ public class AlertController {
     private final AlertService alerts;
     private final AuditService audit;
     private final UserService users;
+    private final AlertStreamService stream;
 
-    public AlertController(AlertService alerts, AuditService audit, UserService users) {
+    public AlertController(AlertService alerts, AuditService audit, UserService users, AlertStreamService stream) {
         this.alerts = alerts;
         this.audit = audit;
         this.users = users;
+        this.stream = stream;
+    }
+
+    public record MyTask(AlertService.AlertDto alert, List<String> via) {}
+
+    /** Live "something changed" feed (SSE) for every signed-in role; clients refetch what they may see. */
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream() {
+        return stream.subscribe();
+    }
+
+    /**
+     * Tickets assigned to the calling user — directly, or through a regional intervention
+     * group matching the user's role and region. Open to every signed-in role.
+     */
+    @GetMapping("/mine")
+    public List<MyTask> mine(@RequestParam(defaultValue = "100") int limit) {
+        Actor.RequestActor actor = Actor.current();
+        List<MyTask> out = new ArrayList<>();
+        for (AlertService.AlertDto a : alerts.list(false, 500)) {
+            List<String> via = assignmentVia(a, actor);
+            if (!via.isEmpty()) out.add(new MyTask(a, via));
+            if (out.size() >= Math.max(1, Math.min(limit, 200))) break;
+        }
+        return out;
+    }
+
+    /** The assignee confirms they have seen and accepted the task. */
+    @PostMapping("/{id}/accept")
+    public Map<String, Object> accept(@PathVariable long id) {
+        Actor.RequestActor actor = Actor.current();
+        AlertService.AlertDto a = alerts.list(false, 500).stream().filter(x -> x.id() == id).findFirst()
+                .orElseThrow(() -> ApiException.notFound("Alert " + id));
+        if (assignmentVia(a, actor).isEmpty()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "NOT_ASSIGNED", "This ticket is not assigned to you");
+        }
+        if (!alerts.markAccepted(id, actor.username())) throw ApiException.notFound("Ticket " + id);
+        return Map.of("id", id, "accepted", true, "by", actor.username());
+    }
+
+    private static List<String> assignmentVia(AlertService.AlertDto a, Actor.RequestActor actor) {
+        Object t = a.details() == null ? null : a.details().get("ticket");
+        if (!(t instanceof Map<?, ?> ticket)) return List.of();
+        String me = actor.username().toLowerCase(Locale.ROOT);
+        String role = actor.has("ADMIN") ? "ADMIN" : actor.has("DISPATCH") ? "DISPATCH" : "FIELD";
+        String region = inferRegion(actor.username());
+        List<String> via = new ArrayList<>();
+        if (ticket.get("assignedUsers") instanceof List<?> us) {
+            for (Object u : us) {
+                if (u != null && u.toString().trim().equalsIgnoreCase(me)) {
+                    via.add("direct");
+                    break;
+                }
+            }
+        }
+        if (ticket.get("assignedGroups") instanceof List<?> gs) {
+            for (Object g : gs) {
+                for (AssigneeGroupDto def : DEFAULT_GROUPS) {
+                    if (def.name().equals(String.valueOf(g)) && def.role().equals(role)
+                            && !"All".equals(def.region()) && def.region().equalsIgnoreCase(region)) {
+                        via.add("group: " + def.name());
+                    }
+                }
+            }
+        }
+        return via;
     }
 
     @GetMapping

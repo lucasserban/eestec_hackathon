@@ -1,0 +1,18 @@
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"v1","kind":"Namespace","metadata":{"annotations":{},"name":"filegrid"}}
+  creationTimestamp: "2026-11-15T08:33:10Z"
+  labels:
+    kubernetes.io/metadata.name: filegrid
+  name: filegrid
+  resourceVersion: "485"
+  uid: b91f29b7-0573-42ee-af5a-78a2dbf87757
+spec:
+  finalizers:
+  - kubernetes
+status:
+  phase: Active

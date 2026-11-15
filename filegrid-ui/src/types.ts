@@ -88,6 +88,12 @@ export interface AlertTicket {
   assessedAt: string
   resolvedBy?: string
   resolvedAt?: string
+  acceptedBy?: Record<string, string>
+}
+
+export interface MyTask {
+  alert: Alert
+  via: string[]
 }
 
 export interface AssigneeUser {

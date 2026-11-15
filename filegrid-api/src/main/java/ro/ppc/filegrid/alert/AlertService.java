@@ -113,6 +113,30 @@ public class AlertService {
                 rs.getInt(9), ts(rs.getTimestamp(10)), rs.getString(11), ts(rs.getTimestamp(12))), limit);
     }
 
+    /**
+     * Cheap change detector over the most recent alerts (state, occurrences, ticket details).
+     * Compared by every replica to push live updates to open dashboards.
+     */
+    public String fingerprint() {
+        String fp = jdbc.queryForObject("""
+                SELECT coalesce(md5(string_agg(id::text || ':' || coalesce(resolved_at::text, '') || ':' ||
+                                               coalesce(acknowledged_at::text, '') || ':' || occurrences::text || ':' ||
+                                               last_seen::text || ':' || coalesce(details::text, ''),
+                                               '|' ORDER BY id)), '')
+                FROM (SELECT * FROM alerts ORDER BY id DESC LIMIT 300) t""", String.class);
+        return fp == null ? "" : fp;
+    }
+
+    /** Assignee confirms they received the task: recorded inside the ticket so dispatch can see it. */
+    public boolean markAccepted(long id, String username) {
+        return jdbc.update("""
+                UPDATE alerts
+                SET details = jsonb_set(COALESCE(details, '{}'::jsonb), '{ticket,acceptedBy}',
+                        COALESCE(details #> '{ticket,acceptedBy}', '{}'::jsonb) ||
+                        jsonb_build_object(?::text, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')), true)
+                WHERE id = ? AND details -> 'ticket' IS NOT NULL""", username, id) > 0;
+    }
+
     public boolean acknowledge(long id, String actor) {
         return jdbc.update("UPDATE alerts SET acknowledged_by = ?, acknowledged_at = now() WHERE id = ?", actor, id) > 0;
     }

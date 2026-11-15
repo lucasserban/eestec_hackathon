@@ -99,6 +99,7 @@ function extractTicket(a: Alert): AlertTicket | undefined {
       assessedAt: t.assessedAt ?? a.acknowledgedAt ?? a.lastSeen,
       resolvedBy: t.resolvedBy ?? (a.resolvedAt ? a.acknowledgedBy : undefined),
       resolvedAt: t.resolvedAt ?? a.resolvedAt,
+      acceptedBy: t.acceptedBy && typeof t.acceptedBy === 'object' ? t.acceptedBy : undefined,
     }
   }
   return undefined
@@ -127,7 +128,7 @@ function defaultActionForRule(rule: string): string {
   return ACTION_DIRECTIVES[0]
 }
 
-export function AlertsTab({ overview, onChanged }: { overview?: Overview; onChanged?: () => void }) {
+export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Overview; version?: number; onChanged?: () => void }) {
   const [view, setView] = useState<ViewFilter>('active')
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('ALL')
   const [regionFilter, setRegionFilter] = useState<string>('ALL')
@@ -138,6 +139,11 @@ export function AlertsTab({ overview, onChanged }: { overview?: Overview; onChan
 
   // Always fetch up to 200 alerts (active + resolved) so we can filter and show stats accurately
   const alertsPoll = usePoll<Alert[]>('/api/v1/alerts?active=false&limit=200', 4000)
+  // Server push (SSE) bumps `version` → refetch immediately, no manual refresh needed.
+  useEffect(() => {
+    if (version > 0) alertsPoll.refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version])
   const assigneesPoll = usePoll<AssigneesResponse>('/api/v1/alerts/assignees', 15000)
 
   const allAlerts = alertsPoll.data ?? overview?.activeAlerts ?? []
@@ -626,6 +632,16 @@ function TicketCard({
                 )}
               </div>
             </div>
+
+            {/* Assignee acknowledgements */}
+            {ticket.acceptedBy && Object.keys(ticket.acceptedBy).length > 0 && (
+              <div className="md:col-span-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-ink-3">Accepted by:</span>
+                {Object.entries(ticket.acceptedBy).map(([u, at]) => (
+                  <Badge key={u} tone="good" icon="checkCircle">{u} · {ago(at)}</Badge>
+                ))}
+              </div>
+            )}
 
             {/* Assessment Category & Action Directive */}
             <div className="space-y-1 text-xs">

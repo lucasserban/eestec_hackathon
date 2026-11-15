@@ -205,6 +205,16 @@ class ApplicationWiringTest {
     }
 
     @Test
+    void fieldUserCanReadOwnAssignedTicketsButNotTheDispatchQueue() throws Exception {
+        String field = "Bearer " + tokenService.issueSession("teren_dobrogea_1", java.util.List.of("FIELD")).token();
+        // No database here, so the handler may fail (5xx) — but never 401/403.
+        int s = mvc.perform(get("/api/v1/alerts/mine").header("Authorization", field)).andReturn().getResponse().getStatus();
+        assertThat(s).isNotIn(401, 403);
+        mvc.perform(get("/api/v1/alerts").header("Authorization", field)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/alerts/1/assign").header("Authorization", field)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void regularUserPassesSecurityOnFileEndpoints() throws Exception {
         String user = "Bearer " + tokenService.issueSession("bob", java.util.List.of("USER")).token();
         // No database here, so the handler may fail (5xx) — but never 401/403.
