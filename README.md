@@ -69,6 +69,7 @@ HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
 * The **gateway** (nginx) resolves the API's pod IPs through cluster DNS and balances per request with `least_conn`; it autoscales 1–3, the UI 1–2.
 * PostgreSQL ×2, MinIO, FTP, Prometheus and Grafana are single instances on persistent volumes. Only the stateless tier scales out. Chunked uploads are staged on a volume shared by all API pods (single-node cluster).
 * Storage backends only accept traffic from the API (NetworkPolicy), like the internal networks in Compose.
+* After a reboot or a Docker restart just run `./start.sh` again: it restarts the stopped cluster, keeps all data (about a minute) and rebuilds nothing that has not changed. `./start.sh --down` is the only command that deletes data.
 * Locally the gateway sees the cluster load balancer's address instead of the real client IP (a Docker Desktop/k3d limitation), so audit logs and login throttling cannot tell clients apart there.
 
 ### Tests
