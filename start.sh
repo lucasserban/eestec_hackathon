@@ -72,6 +72,8 @@ fi
 # --- secrets -----------------------------------------------------------------
 rand_alnum() { ( set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c "$1" ); }
 rand_b64()   { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
+# GNU base64 decodes with -d, older BSD/macOS versions with -D.
+b64d()       { base64 -d 2>/dev/null || base64 -D; }
 
 secret_for() {
   case "$1" in
