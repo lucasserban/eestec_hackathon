@@ -346,7 +346,7 @@ build_and_import_images() {
 ensure_tls() {
   if kn get secret filegrid-tls >/dev/null 2>&1; then
     # Always rewrite it: Compose mode exports its own, different CA to the same file.
-    kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | base64 -d > filegrid-ca.crt
+    kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | b64d > filegrid-ca.crt
     return
   fi
   c_info "Generating the local CA and TLS certificate..."
@@ -355,9 +355,9 @@ ensure_tls() {
     '/docker-entrypoint.d/15-filegrid-certs.sh >&2 && cd /etc/nginx/certs && for f in ca.crt server.crt server.key; do printf "%s " "$f"; base64 -w0 "$f"; echo; done')"
   while read -r name b64; do
     case "$name" in
-      ca.crt)     ca="$(printf '%s' "$b64" | base64 -d)" ;;
-      server.crt) crt="$(printf '%s' "$b64" | base64 -d)" ;;
-      server.key) key="$(printf '%s' "$b64" | base64 -d)" ;;
+      ca.crt)     ca="$(printf '%s' "$b64" | b64d)" ;;
+      server.crt) crt="$(printf '%s' "$b64" | b64d)" ;;
+      server.key) key="$(printf '%s' "$b64" | b64d)" ;;
     esac
   done <<< "$out"
   [[ -n "${ca:-}" && -n "${crt:-}" && -n "${key:-}" ]] || { c_err "TLS generation failed"; exit 1; }

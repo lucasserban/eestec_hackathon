@@ -129,6 +129,9 @@ step "2. Autoscaler and pod configuration"
 # -----------------------------------------------------------------------------
 mn="$(kn get hpa filegrid-api -o jsonpath='{.spec.minReplicas}')"; mx="$(kn get hpa filegrid-api -o jsonpath='{.spec.maxReplicas}')"
 [[ "$mx" -le 6 && "$mn" -ge 1 && "$mx" -ge "$mn" ]] && ok "API autoscaler range is $mn..$mx (cap protects the PostgreSQL connection budget)" || bad "API autoscaler range $mn..$mx"
+# metrics-server needs a minute or two to report on freshly started pods: wait for it,
+# but fail if it never does.
+wait_for 180 '[[ "$(kn get hpa filegrid-api -o jsonpath="{.status.currentMetrics[*].resource.name}")" == *cpu* ]]'
 metrics_live="$(kn get hpa filegrid-api -o jsonpath='{.status.currentMetrics[*].resource.name}')"
 [[ "$metrics_live" == *cpu* && "$metrics_live" == *memory* ]] && ok "metrics-server delivers CPU and memory to the autoscaler (it is not blind)" || bad "autoscaler has no live metrics: '$metrics_live'"
 for h in gateway filegrid-ui; do kn get hpa "$h" >/dev/null 2>&1 && ok "autoscaler exists for $h" || bad "autoscaler missing for $h"; done
