@@ -11,6 +11,7 @@
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib-runtime.sh
 [[ -f .env ]] || { echo "Run ./start.sh first (.env missing)"; exit 1; }
 set -a; source .env; set +a
 
@@ -174,15 +175,11 @@ for cat in METER_READINGS FAULT_RECORDS CONNECTION_DOCS DRONE_VIDEOS; do
     bad "Bulkhead missing for $cat"
   fi
 done
-prom="$(docker compose exec -T filegrid-api curl -fsS http://localhost:8080/actuator/prometheus 2>/dev/null || true)"
-if [[ -n "$prom" ]]; then
-  [[ "$prom" == *filegrid_bulkhead_active* && "$prom" == *filegrid_storage_up* ]] \
-    && ok "Internal Prometheus endpoint (/actuator/prometheus) exports bulkhead and storage health gauges" \
-    || bad "Prometheus metrics missing"
+prom="$(rt_exec filegrid-api curl -fsS http://localhost:8080/actuator/prometheus 2>/dev/null || true)"
+if [[ "$prom" == *filegrid_bulkhead_active* && "$prom" == *filegrid_storage_up* ]]; then
+  ok "Internal Prometheus endpoint (/actuator/prometheus) exports bulkhead and storage health gauges"
 else
-  [[ "$overview" == *bulkheads* && "$overview" == *storages* ]] \
-    && ok "Live bulkhead & storage health telemetry active (/api/v1/metrics/overview)" \
-    || bad "Telemetry missing from overview"
+  bad "Could not read the API's /actuator/prometheus from inside the running stack ($RT) or its gauges are missing"
 fi
 
 sub "4.2 Observability — Latency Percentiles (p50/p95/p99), Distributed Tracing & Dispatch Ticketing"

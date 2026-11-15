@@ -15,6 +15,7 @@
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib-runtime.sh
 [[ -f .env ]] || { echo "Run ./start.sh first (.env missing)"; exit 1; }
 set -a; source .env; set +a
 
@@ -56,7 +57,7 @@ step "1. Transport Layer & Gateway Hardening (TLS, Redirect, Security Headers)"
 # -----------------------------------------------------------------------------
 redir_code="$(curl -sS -4 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HTTP_PORT:-80}/api/v1/health" 2>/dev/null || true)"
 [[ "$redir_code" =~ ^30[18]$ ]] || redir_code="$(curl -sS -o /dev/null -w '%{http_code}' "$HTTP_BASE/api/v1/health" 2>/dev/null || true)"
-[[ "$redir_code" =~ ^30[18]$ ]] || redir_code="$(docker compose exec -T gateway sh -c 'wget -S --spider http://127.0.0.1:80/api/v1/health 2>&1' 2>/dev/null | awk '/HTTP\// {print $2}' | head -1)"
+[[ "$redir_code" =~ ^30[18]$ ]] || redir_code="$(rt_exec gateway sh -c 'wget -S --spider http://127.0.0.1:80/api/v1/health 2>&1' 2>/dev/null | awk '/HTTP\// {print $2}' | head -1)"
 [[ "$redir_code" =~ ^30[18]$ ]] && ok "Plain HTTP port (${HTTP_PORT:-80}) redirects to HTTPS ($redir_code)" || bad "Plain HTTP not redirected ($redir_code)"
 
 [[ "$(code "$BASE/actuator/prometheus")" == 404 ]] && ok "Internal /actuator endpoints blocked at external HTTPS gateway (404)" || bad "/actuator exposed externally"
@@ -267,25 +268,34 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
   [[ -z "$tracked_env" ]] && ok ".env secrets file is untracked by Git (.gitignore enforced)" || bad ".env is tracked in Git!"
 fi
 
-if command -v docker >/dev/null 2>&1 && docker compose ps >/dev/null 2>&1; then
-  exposed_backends=0
-  for svc in postgres blobstore-db minio ftp-server simulator; do
-    ports="$(docker compose port "$svc" 1 2>/dev/null || true)"
-    if [[ -n "$ports" ]]; then
-      exposed_backends=$((exposed_backends+1))
-    fi
-  done
-  [[ "$exposed_backends" -eq 0 ]] \
-    && ok "All internal services (postgres, blobstore-db, minio, ftp-server, simulator) publish zero host ports" \
-    || bad "$exposed_backends internal service(s) expose host ports"
-else
-  # Verify from docker-compose.yml statically if Docker CLI is not accessible in current shell
-  if ! awk '/^  (postgres|blobstore-db|minio|ftp-server|simulator):/,/^  [a-z]/' docker-compose.yml | grep -q '^[[:space:]]*ports:'; then
-    ok "docker-compose.yml verified: internal storage & simulator services declare no host port mappings"
-  else
-    bad "docker-compose.yml exposes ports on internal services"
-  fi
-fi
+# Which ports can an outside client reach? Only the gateway may be reachable.
+tcp_open() { ( exec 3<>"/dev/tcp/127.0.0.1/$1" ) 2>/dev/null; }
+host_exposed=0
+for p in 5432 9000 9001 21 8080 8090 8095 9090 3000; do
+  if tcp_open "$p"; then host_exposed=$((host_exposed+1)); bad "internal port $p is reachable from the host"; fi
+done
+[[ "$host_exposed" -eq 0 ]] && ok "No internal service port (postgres, minio, ftp, api, simulator, prometheus, grafana) is reachable from the host"
+
+case "$RT" in
+  k8s)
+    exposed="$(kn get svc -o jsonpath='{range .items[*]}{.metadata.name}={.spec.type}{"\n"}{end}' | grep -v -E '^gateway=LoadBalancer$' | grep -v -E '=ClusterIP$' || true)"
+    [[ -z "$exposed" ]] && ok "Kubernetes: only the gateway Service is externally exposed; every other Service is cluster-internal" \
+      || bad "Kubernetes: Services exposed outside the cluster: $exposed"
+    npol="$(kn get networkpolicy -o name 2>/dev/null | wc -l | tr -d ' ')"
+    [[ "$npol" -ge 2 ]] && ok "Kubernetes: $npol NetworkPolicies active (storage backends only accept the API)" \
+      || bad "Kubernetes: NetworkPolicies missing ($npol found)"
+    ;;
+  compose)
+    exposed_backends=0
+    for svc in postgres blobstore-db minio ftp-server simulator; do
+      [[ -n "$(docker compose port "$svc" 1 2>/dev/null || true)" ]] && exposed_backends=$((exposed_backends+1))
+    done
+    [[ "$exposed_backends" -eq 0 ]] \
+      && ok "Compose: internal services (postgres, blobstore-db, minio, ftp-server, simulator) publish zero host ports" \
+      || bad "Compose: $exposed_backends internal service(s) expose host ports"
+    ;;
+  *) bad "No running FileGrid stack found (neither the k3d cluster nor Docker Compose): cannot verify network isolation" ;;
+esac
 
 printf '\n\033[1m=============================================================================\033[0m\n'
 printf '\033[1m Security Suite Summary: \033[32m%d passed\033[0m\033[1m, \033[31m%d failed\033[0m\n' "$PASS" "$FAIL"

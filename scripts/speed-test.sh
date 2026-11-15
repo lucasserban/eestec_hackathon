@@ -13,6 +13,7 @@
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib-runtime.sh
 [[ -f .env ]] || { echo "Run ./start.sh first (.env missing)"; exit 1; }
 set -a; source .env; set +a
 
