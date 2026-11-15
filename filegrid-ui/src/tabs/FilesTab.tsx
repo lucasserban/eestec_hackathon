@@ -1,12 +1,12 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
-import { api, currentRole } from '../api'
+import { api, currentRole, currentUser } from '../api'
 import { usePoll } from '../hooks'
 import type { Category, FileView, Page } from '../types'
 import { CATEGORY_LABEL, MANUAL_CATEGORIES, REGIONS, SEVERITIES, STORAGES, CATEGORIES } from '../types'
 import { uploads, syntheticFile, type UploadItem } from '../uploader'
-import { bytes, dateTime } from '../format'
-import { Badge, Button, Card, CategoryTag, Empty, ErrorNote, Field, Modal, ProgressBar, StorageTag, Td, Th, Toggle, cx, inputClass } from '../components/ui'
-import { Icon } from '../components/icons'
+import { ago, bytes, dateTime } from '../format'
+import { Badge, Button, Card, CATEGORY_COLOR, Drawer, Empty, ErrorNote, Field, Modal, PageHeader, ProgressBar, StorageTag, Toggle, cx, inputClass } from '../components/ui'
+import { Icon, type IconName } from '../components/icons'
 import { FileDetails } from '../components/FileDetails'
 import { TraceTimeline } from '../components/TraceTimeline'
 
@@ -15,37 +15,74 @@ function useUploads() {
   return uploads
 }
 
-export function FilesTab() {
+const CATEGORY_ICON: Record<Category, IconName> = {
+  METER_READINGS: 'activity',
+  FAULT_RECORDS: 'zap',
+  CONNECTION_DOCS: 'lock',
+  DRONE_VIDEOS: 'film',
+}
+
+const SEVERITY_DOT: Record<string, string> = {
+  LOW: 'bg-ink-3',
+  MEDIUM: 'bg-warn',
+  HIGH: 'bg-serious',
+  CRITICAL: 'bg-crit',
+}
+
+export function FilesTab({ openTasks = 0, onOpenTasks }: { openTasks?: number; onOpenTasks?: () => void } = {}) {
   const role = currentRole()
   if (role === 'FIELD') {
-    return <FieldMobileView />
+    return <FieldMobileView openTasks={openTasks} onOpenTasks={onOpenTasks} />
   }
-  if (role === 'DISPATCH') {
-    return (
-      <div className="space-y-6 md:space-y-8">
-        <FileBrowser priorityMode />
-        <UploadPanel />
-      </div>
-    )
-  }
+  const isDispatch = role === 'DISPATCH'
   return (
-    <div className="space-y-6 md:space-y-8">
-      <UploadPanel />
-      <FileBrowser />
+    <div className="space-y-10">
+      <PageHeader
+        title={isDispatch ? 'Files' : 'Files & Upload'}
+        subtitle="Find a file, check that it is intact, download it, or send a new one."
+      />
+      {isDispatch ? (
+        <>
+          <FileBrowser priorityMode />
+          <UploadSection />
+        </>
+      ) : (
+        <>
+          <UploadSection />
+          <FileBrowser />
+        </>
+      )}
     </div>
   )
 }
 
+/** Plain words for what an upload is doing right now. */
+function friendlyState(it: UploadItem, ratio: number): { text: string; tone: 'accent' | 'good' | 'warn' | 'crit' | 'neutral' } {
+  const pct = Math.round(ratio * 100)
+  switch (it.state) {
+    case 'starting': return { text: 'Getting ready…', tone: 'accent' }
+    case 'uploading': return { text: `Sending… ${pct}%`, tone: 'accent' }
+    case 'retrying': return { text: 'Weak signal — trying again', tone: 'warn' }
+    case 'offline': return { text: 'No signal. It will continue by itself.', tone: 'warn' }
+    case 'paused': return { text: `Paused at ${pct}%`, tone: 'neutral' }
+    case 'assembling': return { text: 'Almost done — checking the file', tone: 'accent' }
+    case 'completed': return { text: 'Sent and checked', tone: 'good' }
+    case 'failed': return { text: 'Could not be sent', tone: 'crit' }
+    default: return { text: it.state, tone: 'neutral' }
+  }
+}
+
 /**
- * Mobile-first, large-touch interface designed for field crews (role FIELD).
- * Only exposes FAULT_RECORDS and DRONE_VIDEOS with 1-tap presets and camera capture.
+ * Made for field crews: one thing at a time, big touch targets, plain words.
+ * Only Drone videos and Fault records can be sent from here.
  */
-function FieldMobileView() {
+function FieldMobileView({ openTasks, onOpenTasks }: { openTasks: number; onOpenTasks?: () => void }) {
   const mgr = useUploads()
   const [category, setCategory] = useState<'FAULT_RECORDS' | 'DRONE_VIDEOS'>('DRONE_VIDEOS')
   const [region, setRegion] = useState<string>('Dobrogea')
   const [severity, setSeverity] = useState<string>('HIGH')
   const [reference, setReference] = useState('')
+  const [showNote, setShowNote] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const cameraInput = useRef<HTMLInputElement>(null)
 
@@ -60,192 +97,176 @@ function FieldMobileView() {
     Array.from(files).forEach((f) => mgr.add(f, meta()))
   }
 
+  const sending = mgr.items.filter((i) => i.state !== 'completed').length
+  const tile = (value: 'DRONE_VIDEOS' | 'FAULT_RECORDS', icon: IconName, title: string, text: string) => (
+    <button
+      type="button"
+      onClick={() => setCategory(value)}
+      aria-pressed={category === value}
+      className={cx('flex flex-col items-start gap-3 rounded-3xl p-5 text-left transition-all active:scale-[0.985]',
+        category === value ? 'bg-accent/15 ring-2 ring-accent' : 'bg-white/[0.04] ring-1 ring-white/10 hover:bg-white/[0.07]')}
+    >
+      <span className={cx('flex h-12 w-12 items-center justify-center rounded-2xl', category === value ? 'bg-accent text-accent-ink' : 'bg-white/[0.08] text-ink-2')}>
+        <Icon name={icon} size={24} />
+      </span>
+      <span>
+        <span className="block text-lg font-semibold leading-tight">{title}</span>
+        <span className="mt-1 block text-sm leading-snug text-ink-3">{text}</span>
+      </span>
+    </button>
+  )
+
+  const step = (n: number, label: string) => (
+    <div className="mb-3 flex items-center gap-3">
+      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-sm font-semibold text-ink">{n}</span>
+      <h2 className="text-lg font-semibold tracking-tight">{label}</h2>
+    </div>
+  )
+
   return (
-    <div className="mx-auto max-w-lg space-y-4">
-      <div className="rounded-xl border border-line bg-card p-4 shadow-sm">
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h1 className="text-base font-semibold text-ink">Field Crew Mobile Upload</h1>
-            <p className="text-xs text-ink-3">Resumable 5 MB chunks · auto-resumes when field signal drops</p>
-          </div>
-          <Badge tone="good" icon="bolt">FIELD</Badge>
+    <div className="mx-auto max-w-xl space-y-9">
+      <div className="fg-rise space-y-4">
+        <div>
+          <p className="text-sm text-ink-3">Hi, {currentUser()}</p>
+          <h1 className="text-3xl font-semibold tracking-tight">Send a file</h1>
         </div>
-
-        {/* Step 1: Big 2-button selector (Drone Video vs Fault Record) */}
-        <div className="mb-4 grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => setCategory('DRONE_VIDEOS')}
-            className={cx(
-              'flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 p-4 text-center transition-all',
-              category === 'DRONE_VIDEOS'
-                ? 'border-accent bg-accent/12 text-ink shadow-sm'
-                : 'border-line bg-page text-ink-2 hover:border-edge'
-            )}
-          >
-            <Icon name="upload" size={24} className={category === 'DRONE_VIDEOS' ? 'text-accent' : 'text-ink-3'} />
-            <span className="text-sm font-semibold">Drone Video</span>
-            <span className="text-[11px] text-ink-3">100 MB – 1 GB+ · LEA inspection</span>
+        {openTasks > 0 && onOpenTasks && (
+          <button type="button" onClick={onOpenTasks}
+                  className="flex w-full items-center gap-4 rounded-2xl bg-accent/15 px-4 py-4 text-left ring-1 ring-accent/40 transition-colors hover:bg-accent/20">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-ink"><Icon name="clipboard" size={22} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-semibold">{openTasks === 1 ? '1 task is waiting for you' : `${openTasks} tasks are waiting for you`}</span>
+              <span className="block text-sm text-ink-2">Tap to see what dispatch needs</span>
+            </span>
+            <Icon name="chevronRight" size={20} className="text-accent-strong" />
           </button>
+        )}
+      </div>
 
-          <button
-            type="button"
-            onClick={() => setCategory('FAULT_RECORDS')}
-            className={cx(
-              'flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 p-4 text-center transition-all',
-              category === 'FAULT_RECORDS'
-                ? 'border-accent bg-accent/12 text-ink shadow-sm'
-                : 'border-line bg-page text-ink-2 hover:border-edge'
-            )}
-          >
-            <Icon name="zap" size={24} className={category === 'FAULT_RECORDS' ? 'text-accent' : 'text-ink-3'} />
-            <span className="text-sm font-semibold">Fault Record</span>
-            <span className="text-[11px] text-ink-3">1 – 10 MB · COMTRADE / trip log</span>
-          </button>
+      <section>
+        {step(1, 'What are you sending?')}
+        <div className="grid grid-cols-2 gap-3">
+          {tile('DRONE_VIDEOS', 'film', 'Drone video', 'Inspection of a power line')}
+          {tile('FAULT_RECORDS', 'zap', 'Fault record', 'From a substation or relay')}
         </div>
+      </section>
 
-        {/* Step 2: Touch pills for Region */}
-        <div className="mb-3 space-y-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Region</span>
-          <div className="grid grid-cols-3 gap-2">
-            {REGIONS.map((r) => (
+      <section>
+        {step(2, 'Where was it recorded?')}
+        <div className="grid grid-cols-3 gap-2.5">
+          {REGIONS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRegion(r)}
+              aria-pressed={region === r}
+              className={cx('rounded-2xl py-4 text-base font-medium transition-colors active:scale-[0.985]',
+                region === r ? 'bg-accent/15 text-ink ring-2 ring-accent' : 'bg-white/[0.04] text-ink-2 ring-1 ring-white/10')}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {category === 'FAULT_RECORDS' && (
+        <section className="fg-rise">
+          {step(3, 'How serious is it?')}
+          <div className="grid grid-cols-2 gap-2.5">
+            {SEVERITIES.map((s) => (
               <button
-                key={r}
+                key={s}
                 type="button"
-                onClick={() => setRegion(r)}
-                className={cx(
-                  'rounded-lg border py-2.5 text-xs font-medium transition-colors',
-                  region === r ? 'border-accent bg-accent/15 text-ink' : 'border-line bg-page text-ink-2'
-                )}
+                onClick={() => setSeverity(s)}
+                aria-pressed={severity === s}
+                className={cx('flex items-center gap-3 rounded-2xl px-4 py-4 text-base font-medium transition-colors active:scale-[0.985]',
+                  severity === s ? (s === 'CRITICAL' ? 'bg-crit/15 ring-2 ring-crit' : 'bg-accent/15 ring-2 ring-accent') : 'bg-white/[0.04] text-ink-2 ring-1 ring-white/10')}
               >
-                {r}
+                <span className={cx('h-3 w-3 rounded-full', SEVERITY_DOT[s])} />
+                {s === 'LOW' ? 'Low' : s === 'MEDIUM' ? 'Medium' : s === 'HIGH' ? 'High' : 'Critical'}
               </button>
             ))}
           </div>
-        </div>
+        </section>
+      )}
 
-        {/* Step 3: Touch pills for Severity (when Fault Record is selected) */}
-        {category === 'FAULT_RECORDS' && (
-          <div className="mb-3 space-y-1.5">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Fault Severity</span>
-            <div className="grid grid-cols-4 gap-1.5">
-              {SEVERITIES.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setSeverity(s)}
-                  className={cx(
-                    'rounded-lg border py-2 text-xs font-medium transition-colors',
-                    severity === s
-                      ? s === 'CRITICAL'
-                        ? 'border-crit bg-crit/15 text-ink'
-                        : 'border-accent bg-accent/15 text-ink'
-                      : 'border-line bg-page text-ink-2'
-                  )}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="mb-4">
-          <Field label="Station / Pole / Mission ID (optional)">
+      <section className="space-y-3">
+        {showNote ? (
+          <Field label="Station, pole or mission number (optional)">
             <input
-              className={cx(inputClass, 'h-10 text-sm')}
+              className={cx(inputClass, 'h-12 text-base')}
               placeholder={category === 'DRONE_VIDEOS' ? 'e.g. LEA-110KV-DOB-ST42' : 'e.g. ST-DOB-042'}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
+              autoFocus
             />
           </Field>
-        </div>
-
-        {/* Step 4: Large Mobile Upload / Camera Buttons */}
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => fileInput.current?.click()}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-accent px-4 py-3.5 text-sm font-semibold text-white shadow-sm active:scale-[0.99]"
-          >
-            <Icon name="upload" size={18} />
-            {category === 'DRONE_VIDEOS' ? 'Select Drone Video from Device' : 'Select Fault Record File'}
+        ) : (
+          <button type="button" onClick={() => setShowNote(true)} className="inline-flex items-center gap-2 text-base text-accent-strong">
+            <Icon name="plus" size={18} /> Add a station or mission number
           </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            accept={category === 'DRONE_VIDEOS' ? 'video/*,.mp4,.mov,.mkv' : '*/*'}
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) addFiles(e.target.files)
-              e.target.value = ''
-            }}
-          />
-
-          {category === 'DRONE_VIDEOS' && (
-            <>
-              <button
-                type="button"
-                onClick={() => cameraInput.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-edge bg-card-2 px-4 py-3 text-xs font-medium text-ink hover:bg-page"
-              >
-                📷 Record Inspection Video with Camera
-              </button>
-              <input
-                ref={cameraInput}
-                type="file"
-                accept="video/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) addFiles(e.target.files)
-                  e.target.value = ''
-                }}
-              />
-            </>
-          )}
-        </div>
-
-        {/* Quick 1-tap synthetic test files for demo */}
-        <div className="mt-4 border-t border-line pt-3">
-          <div className="mb-2 text-[11px] text-ink-3">Quick 1-tap demo uploads:</div>
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              className="h-9 justify-center text-xs"
-              onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', region: region || 'Dobrogea', severity })}
-            >
-              ⚡ Send Fault (4 MB)
-            </Button>
-            <Button
-              className="h-9 justify-center text-xs"
-              onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}
-            >
-              🚁 Send Drone (128 MB)
-            </Button>
-          </div>
-          <div className="mt-3">
-            <Toggle
-              checked={mgr.flaky}
-              onChange={(v) => mgr.setFlaky(v)}
-              label={<span>Simulate weak 4G field signal <span className="text-ink-3">(30% chunk drops)</span></span>}
-            />
-          </div>
-        </div>
-      </div>
-
-      <Card title="Active & Recent Field Transfers" subtitle={`${mgr.items.filter((i) => i.state !== 'completed').length} in progress`}>
-        {mgr.items.length === 0 ? <Empty>No field uploads yet. Tap one of the buttons above to start.</Empty> : (
-          <ul className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
-            {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
-          </ul>
         )}
-      </Card>
+        <Button variant="primary" size="xl" icon="upload" className="w-full" onClick={() => fileInput.current?.click()}>
+          {category === 'DRONE_VIDEOS' ? 'Choose a video' : 'Choose a file'}
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept={category === 'DRONE_VIDEOS' ? 'video/*,.mp4,.mov,.mkv' : '*/*'}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) addFiles(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        {category === 'DRONE_VIDEOS' && (
+          <>
+            <Button size="lg" icon="camera" className="w-full" onClick={() => cameraInput.current?.click()}>Record with the camera</Button>
+            <input
+              ref={cameraInput}
+              type="file"
+              accept="video/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) addFiles(e.target.files)
+                e.target.value = ''
+              }}
+            />
+          </>
+        )}
+        <p className="text-center text-sm leading-relaxed text-ink-3">Big files are sent in pieces. If your signal drops, sending continues on its own. You do not need to start over.</p>
+      </section>
+
+      {mgr.items.length > 0 && (
+        <section className="fg-rise">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold tracking-tight">{sending > 0 ? 'Sending now' : 'Sent'}</h2>
+            {sending > 0 && <span className="text-sm text-ink-3">Keep this page open</span>}
+          </div>
+          <TransferList />
+        </section>
+      )}
+
+      <details className="group rounded-2xl text-sm text-ink-3">
+        <summary className="cursor-pointer list-none px-1 py-2 hover:text-ink-2">
+          <span className="inline-flex items-center gap-2"><Icon name="chevronRight" size={14} className="transition-transform group-open:rotate-90" /> Demo shortcuts</span>
+        </summary>
+        <div className="space-y-4 pt-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button size="lg" icon="zap" onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', severity })}>Fault record (4 MB)</Button>
+            <Button size="lg" icon="film" onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone video (128 MB)</Button>
+          </div>
+          <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)} label="Pretend the signal is weak (a third of the pieces fail)" />
+        </div>
+      </details>
     </div>
   )
 }
 
-function UploadPanel() {
+/** Dispatcher and admin: a calm drop zone with the few choices that matter. */
+function UploadSection() {
   const mgr = useUploads()
   const [category, setCategory] = useState<Category>('FAULT_RECORDS')
   const [region, setRegion] = useState<string>('Dobrogea')
@@ -253,91 +274,100 @@ function UploadPanel() {
   const [reference, setReference] = useState('')
   const [drag, setDrag] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-
   const meta = () => ({
     category,
     region: region || undefined,
     severity: category === 'FAULT_RECORDS' ? severity : undefined,
     reference: reference || undefined,
   })
-
   const addFiles = (files: FileList | File[]) => {
     Array.from(files).forEach((f) => mgr.add(f, meta()))
   }
+  const sending = mgr.items.filter((i) => i.state !== 'completed').length
 
   return (
-    <div className="grid grid-cols-1 *:min-w-0 gap-5 md:gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-      <Card title="Upload" info="Resumable 5 MB chunks with per-chunk SHA-256 · survives drops and reloads">
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Category">
+    <section className="space-y-5">
+      <Card
+        title="Send a new file"
+        info="Big files are sent in 5 MB pieces, each one checked on arrival. If the connection drops, sending resumes where it stopped."
+        pad={false}
+      >
+        <div
+          onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}
+          className={cx('rounded-3xl border border-dashed p-6 transition-colors md:p-8', drag ? 'border-accent bg-accent/10' : 'border-white/15 bg-white/[0.025]')}
+        >
+          <div className="flex flex-col items-center gap-4 text-center md:flex-row md:text-left">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-accent/15 text-accent-strong"><Icon name="upload" size={26} /></span>
+            <div className="flex-1">
+              <p className="text-lg font-semibold tracking-tight">Drop files here</p>
+              <p className="text-sm text-ink-3">or pick them from your computer. Choose what they are first, so they are stored in the right place.</p>
+            </div>
+            <Button variant="primary" size="lg" icon="upload" onClick={() => input.current?.click()}>Choose files</Button>
+            <input ref={input} type="file" multiple className="hidden" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="What is it?">
               <select className={inputClass} value={category} onChange={(e) => setCategory(e.target.value as Category)}>
                 {MANUAL_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
               </select>
             </Field>
             <Field label="Region">
               <select className={inputClass} value={region} onChange={(e) => setRegion(e.target.value)}>
-                {category !== 'FAULT_RECORDS' && <option value="">—</option>}
+                {category !== 'FAULT_RECORDS' && <option value="">Not specified</option>}
                 {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </Field>
-            {category === 'FAULT_RECORDS' && (
-              <Field label="Severity">
+            {category === 'FAULT_RECORDS' ? (
+              <Field label="How serious?">
                 <select className={inputClass} value={severity} onChange={(e) => setSeverity(e.target.value)}>
-                  {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {SEVERITIES.map((s) => <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase()}</option>)}
                 </select>
               </Field>
-            )}
-            <Field label="Reference">
-              <input className={inputClass} placeholder={category === 'CONNECTION_DOCS' ? 'Request no.' : 'Incident / mission id'} value={reference} onChange={(e) => setReference(e.target.value)} />
+            ) : <div className="hidden lg:block" />}
+            <Field label={category === 'CONNECTION_DOCS' ? 'Request number (optional)' : 'Incident or mission (optional)'}>
+              <input className={inputClass} value={reference} onChange={(e) => setReference(e.target.value)} />
             </Field>
           </div>
           {category === 'CONNECTION_DOCS' && (
-            <p className="flex items-start gap-2 rounded-md border border-accent/30 bg-accent/8 px-3 py-2 text-[11px] text-ink-2">
-              <Icon name="lock" size={14} className="mt-0.5 shrink-0 text-accent" />
-              Personal data: encrypted with AES-256-GCM inside FileGrid before it reaches any storage; every upload, download and verification is audited.
+            <p className="mt-4 flex items-start gap-2.5 text-sm text-ink-2">
+              <Icon name="lock" size={16} className="mt-0.5 shrink-0 text-accent-strong" />
+              This contains personal data. It is encrypted before it is stored, and every upload, download and check is recorded.
             </p>
           )}
-
-          <div
-            onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}
-            className={cx('flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors',
-              drag ? 'border-accent bg-accent/8' : 'border-edge bg-page')}
-          >
-            <Icon name="upload" size={22} className="text-ink-3" />
-            <p className="text-xs text-ink-2">Drop files here or</p>
-            <Button variant="primary" icon="upload" onClick={() => input.current?.click()}>Choose files</Button>
-            <input ref={input} type="file" multiple className="hidden" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-ink-3">Test files:</span>
-            <Button className="h-7" onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', region: region || 'Dobrogea', severity })}>Fault 4 MB</Button>
-            <Button className="h-7" onClick={() => mgr.add(syntheticFile('doc', 2), { ...meta(), category: 'CONNECTION_DOCS', severity: undefined })}>PII doc 2 MB</Button>
-            <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 128 MB</Button>
-            <Button className="h-7" onClick={() => mgr.add(syntheticFile('drone', 512), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 512 MB</Button>
-          </div>
-          <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)}
-                  label="Unstable field link" info="Randomly kills 30% of chunk transfers." />
         </div>
+        <details className="group mt-3 text-sm text-ink-3">
+          <summary className="cursor-pointer list-none px-1 py-1.5 hover:text-ink-2">
+            <span className="inline-flex items-center gap-2"><Icon name="chevronRight" size={14} className="transition-transform group-open:rotate-90" /> Demo shortcuts</span>
+          </summary>
+          <div className="flex flex-wrap items-center gap-2.5 pt-3">
+            <Button onClick={() => mgr.add(syntheticFile('fault', 4), { ...meta(), category: 'FAULT_RECORDS', region: region || 'Dobrogea', severity })}>Fault 4 MB</Button>
+            <Button onClick={() => mgr.add(syntheticFile('doc', 2), { ...meta(), category: 'CONNECTION_DOCS', severity: undefined })}>PII doc 2 MB</Button>
+            <Button onClick={() => mgr.add(syntheticFile('drone', 128), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 128 MB</Button>
+            <Button onClick={() => mgr.add(syntheticFile('drone', 512), { ...meta(), category: 'DRONE_VIDEOS', severity: undefined })}>Drone 512 MB</Button>
+            <span className="mx-1 h-5 w-px bg-white/10" />
+            <Toggle checked={mgr.flaky} onChange={(v) => mgr.setFlaky(v)} label="Unstable field link" info="Randomly kills 30% of the pieces being sent." />
+          </div>
+        </details>
       </Card>
 
-      <Card title="Transfers" actions={<span className="num text-xs text-ink-3">{mgr.items.filter((i) => i.state !== 'completed').length} active</span>}
-        className="flex min-w-0 flex-col lg:h-0 lg:min-h-full" bodyClassName="min-h-0 flex-1 overflow-y-auto">
-        {mgr.items.length === 0 ? <Empty>No uploads yet.</Empty> : (
-          <ul className="max-h-[460px] space-y-3 pr-1 lg:max-h-none">
-            {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
-          </ul>
-        )}
-      </Card>
-    </div>
+      {mgr.items.length > 0 && (
+        <Card title="Transfers" subtitle={sending > 0 ? `${sending} in progress` : 'All sent'}>
+          <TransferList />
+        </Card>
+      )}
+    </section>
   )
 }
 
-function stateTone(s: UploadItem['state']) {
-  return s === 'completed' ? 'good' : s === 'failed' ? 'crit' : s === 'offline' || s === 'retrying' ? 'warn' : s === 'paused' ? 'neutral' : 'accent'
+function TransferList() {
+  const mgr = useUploads()
+  return (
+    <ul className="divide-y divide-white/[0.06]">
+      {mgr.items.map((it) => <UploadRow key={it.key} it={it} />)}
+    </ul>
+  )
 }
 
 function CopySha({ sha }: { sha: string }) {
@@ -362,39 +392,56 @@ function CopySha({ sha }: { sha: string }) {
 function UploadRow({ it }: { it: UploadItem }) {
   const mgr = uploads
   const [traceOpen, setTraceOpen] = useState(false)
+  const [details, setDetails] = useState(false)
   const p = mgr.progress(it)
+  const ratio = it.state === 'completed' ? 1 : p.ratio
   const active = ['uploading', 'retrying', 'starting', 'assembling'].includes(it.state)
+  const st = friendlyState(it, ratio)
+  const color = st.tone === 'good' ? 'text-[#6fe0a3]' : st.tone === 'crit' ? 'text-[#ff8f8f]' : st.tone === 'warn' ? 'text-warn' : st.tone === 'accent' ? 'text-accent-strong' : 'text-ink-3'
   return (
-    <li className="space-y-1.5 rounded-lg border border-line bg-card-2 p-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-xs font-medium text-ink" title={it.file.name}>{it.file.name}</div>
-          <div className="text-[11px] text-ink-3">{CATEGORY_LABEL[it.meta.category]} · {bytes(it.file.size)}</div>
+    <li className="space-y-3 py-4">
+      <div className="flex items-start gap-3.5">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.06]" style={{ color: CATEGORY_COLOR[it.meta.category] }}>
+          <Icon name={CATEGORY_ICON[it.meta.category]} size={20} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-base font-medium" title={it.file.name}>{it.file.name}</div>
+          <div className="text-sm text-ink-3">{CATEGORY_LABEL[it.meta.category]} · {bytes(it.file.size)}{it.meta.region ? ` · ${it.meta.region}` : ''}</div>
         </div>
-        <Badge tone={stateTone(it.state)}>{it.state.toUpperCase()}</Badge>
+        <div className="flex shrink-0 items-center gap-1">
+          {(it.state === 'uploading' || it.state === 'retrying' || it.state === 'starting') && <Button variant="ghost" icon="pause" onClick={() => mgr.pause(it.key)}>Pause</Button>}
+          {(it.state === 'paused' || it.state === 'failed') && <Button variant="primary" icon="play" onClick={() => mgr.resume(it.key)}>{it.state === 'failed' ? 'Try again' : 'Resume'}</Button>}
+          {(it.state === 'completed' || it.state === 'failed' || it.state === 'paused') && <Button variant="ghost" icon="x" onClick={() => mgr.remove(it.key)} aria-label="Remove" />}
+        </div>
       </div>
-      <ProgressBar ratio={it.state === 'completed' ? 1 : p.ratio} tone={it.state === 'completed' ? 'good' : it.state === 'failed' ? 'crit' : it.state === 'offline' || it.state === 'retrying' ? 'warn' : 'accent'} active={active} />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
-        <span className="num">
-          {bytes(p.bytes)} / {bytes(it.file.size)} · chunks {it.done.size}/{it.totalChunks || '…'}
-          {it.state === 'uploading' && it.bytesPerSecond > 0 && ` · ${bytes(it.bytesPerSecond)}/s`}
-          {it.retries > 0 && ` · ${it.retries} retries`}
+      {it.state !== 'completed' && <ProgressBar ratio={ratio} tone={it.state === 'failed' ? 'crit' : it.state === 'offline' || it.state === 'retrying' ? 'warn' : 'accent'} active={active} />}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className={cx('inline-flex items-center gap-2 font-medium', color)}>
+          {it.state === 'completed' && <Icon name="checkCircle" size={16} />}
+          {st.text}
         </span>
-        <span className="flex gap-1">
-          {(it.state === 'uploading' || it.state === 'retrying') && <Button className="h-6 px-2" icon="wifiOff" onClick={() => mgr.dropNetwork(it.key)} title="Simulate a network drop">Drop link</Button>}
-          {(it.state === 'uploading' || it.state === 'retrying' || it.state === 'starting') && <Button className="h-6 px-2" icon="pause" onClick={() => mgr.pause(it.key)}>Pause</Button>}
-          {(it.state === 'paused' || it.state === 'failed') && <Button className="h-6 px-2" icon="play" onClick={() => mgr.resume(it.key)}>Resume</Button>}
-          {(it.state === 'completed' || it.state === 'failed' || it.state === 'paused') && <Button className="h-6 px-2" variant="ghost" icon="x" onClick={() => mgr.remove(it.key)} aria-label="Remove" />}
-        </span>
+        <button type="button" className="text-xs text-ink-3 hover:text-ink-2" onClick={() => setDetails((d) => !d)}>{details ? 'Hide details' : 'Details'}</button>
       </div>
-      {it.message && <p className={cx('text-[11px]', it.state === 'offline' || it.state === 'retrying' ? 'text-warn' : 'text-ink-2')}>{it.message}</p>}
       {it.error && <ErrorNote>{it.error}</ErrorNote>}
-      {it.fileView && (
-        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-          <StorageTag storage={it.fileView.storageBackend} />
-          {it.fileView.encrypted && <Badge tone="accent" icon="lock">encrypted</Badge>}
-          {it.fileView.traceId && <button type="button" className="text-accent hover:underline" onClick={() => setTraceOpen(true)}>timeline</button>}
-          <CopySha sha={it.fileView.originalSha256} />
+      {details && (
+        <div className="space-y-2 rounded-xl bg-white/[0.04] p-3.5 text-xs text-ink-3">
+          <div className="num">
+            {bytes(p.bytes)} of {bytes(it.file.size)} · piece {it.done.size} of {it.totalChunks || '…'}
+            {it.state === 'uploading' && it.bytesPerSecond > 0 && ` · ${bytes(it.bytesPerSecond)}/s`}
+            {it.retries > 0 && ` · ${it.retries} retries`}
+          </div>
+          {it.message && <div className={it.state === 'offline' || it.state === 'retrying' ? 'text-warn' : 'text-ink-2'}>{it.message}</div>}
+          {it.fileView && (
+            <div className="flex flex-wrap items-center gap-3">
+              <StorageTag storage={it.fileView.storageBackend} />
+              {it.fileView.encrypted && <Badge tone="accent" icon="lock">encrypted</Badge>}
+              {it.fileView.traceId && <button type="button" className="text-accent-strong hover:underline" onClick={() => setTraceOpen(true)}>timeline</button>}
+              <CopySha sha={it.fileView.originalSha256} />
+            </div>
+          )}
+          {(it.state === 'uploading' || it.state === 'retrying') && (
+            <Button size="sm" icon="wifiOff" onClick={() => mgr.dropNetwork(it.key)} title="Simulate a network drop">Simulate a dropped signal</Button>
+          )}
         </div>
       )}
       {it.fileView?.traceId && (
@@ -418,6 +465,8 @@ function buildPageItems(current1Based: number, totalPages: number): (number | 'e
   }
   return [1, 'ellipsis', current1Based - 1, current1Based, current1Based + 1, 'ellipsis', totalPages]
 }
+
+const ROW_GRID = 'md:grid md:grid-cols-[minmax(0,2.6fr)_5rem_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_auto] md:items-center md:gap-4'
 
 function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
   const [category, setCategory] = useState('')
@@ -500,166 +549,169 @@ function FileBrowser({ priorityMode }: { priorityMode?: boolean }) {
     }
   }
 
-  const selectFilterClass = 'h-7 rounded-md border border-edge bg-page px-2.5 text-xs text-ink focus:border-accent focus:outline-none'
+  const chip = 'h-10 rounded-full border border-white/10 bg-white/[0.04] px-4 text-sm text-ink focus:border-accent/70 focus:outline-none'
+  const anyFilter = Boolean(q || dateFilter || category || storage || region || status)
+  const problemsOnly = status === 'CORRUPTED'
 
   return (
     <Card
-      title={priorityMode ? 'Dispatch — Rapid Stored File Access' : 'Files'}
-      info="Instant filter, download and integrity verification across S3, FTP and DB."
-      pad={false}
+      title={priorityMode ? 'Stored files' : 'Stored files'}
+      info="Filter, download and check files stored on S3, FTP and the database."
       actions={
-        <div className="flex items-center gap-2">
+        <>
           {hasFailover && (
-            <Button variant="ghost" icon="route" busy={reconciling} onClick={() => void reconcileNow()}>
-              Reconcile failover
+            <Button variant="ghost" icon="route" busy={reconciling} onClick={() => void reconcileNow()} title="Move files that landed on a backup storage back to where they belong">
+              Move back from backup
             </Button>
           )}
           <Button variant="ghost" icon="refresh" onClick={files.refresh}>Refresh</Button>
-        </div>
+        </>
       }
+      pad={false}
     >
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-card-2 px-4 py-3 md:px-6">
-        <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-3">Filters:</span>
-        <input
-          type="text"
-          className={cx(selectFilterClass, 'w-44 placeholder:text-ink-3')}
-          placeholder="Search file name…"
-          value={q}
-          onChange={reset(setQ)}
-          aria-label="Search by file name"
-        />
-        <select className={selectFilterClass} value={category} onChange={reset(setCategory)} aria-label="Category">
-          <option value="">All manual categories</option>
-          {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+      <div className="mb-5 flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[14rem] flex-1 sm:max-w-sm">
+          <Icon name="search" size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-3" />
+          <input
+            type="text"
+            className={cx(chip, 'w-full pl-10 placeholder:text-ink-3')}
+            placeholder="Search by file name"
+            value={q}
+            onChange={reset(setQ)}
+            aria-label="Search by file name"
+          />
+        </div>
+        <select className={chip} value={category} onChange={reset(setCategory)} aria-label="Type of file">
+          <option value="">Any type</option>
+          {CATEGORIES.filter((c) => c !== 'METER_READINGS').map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
         </select>
-        <select className={selectFilterClass} value={storage} onChange={reset(setStorage)} aria-label="Storage">
-          <option value="">Any storage</option>
-          {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select className={selectFilterClass} value={region} onChange={reset(setRegion)} aria-label="Region">
+        <select className={chip} value={region} onChange={reset(setRegion)} aria-label="Region">
           <option value="">Any region</option>
           {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
-        <select className={selectFilterClass} value={status} onChange={reset(setStatus)} aria-label="Status">
-          <option value="">Any status</option>
-          <option value="AVAILABLE">Available</option>
-          <option value="CORRUPTED">Corrupted</option>
+        <select className={chip} value={storage} onChange={reset(setStorage)} aria-label="Stored on">
+          <option value="">Stored anywhere</option>
+          {STORAGES.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        <input
-          type="date"
-          className={selectFilterClass}
-          value={dateFilter}
-          onChange={reset(setDateFilter)}
-          aria-label="Filter by date"
-          title="Filter by upload date"
-        />
-        {(q || dateFilter || category || storage || region || status) && (
-          <Button
-            variant="ghost"
-            className="h-7 px-2 text-[11px]"
-            onClick={() => {
-              setQ('')
-              setDateFilter('')
-              setCategory('')
-              setStorage('')
-              setRegion('')
-              setStatus('')
-              setPage(0)
-            }}
-          >
-            Clear
+        <input type="date" className={chip} value={dateFilter} onChange={reset(setDateFilter)} aria-label="Filter by date" title="Show files uploaded on this day" />
+        <button
+          type="button"
+          onClick={() => { setStatus(problemsOnly ? '' : 'CORRUPTED'); setPage(0) }}
+          aria-pressed={problemsOnly}
+          className={cx('inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm transition-colors', problemsOnly ? 'bg-crit/20 text-[#ff8f8f] ring-1 ring-crit/50' : 'border border-white/10 bg-white/[0.04] text-ink-2 hover:text-ink')}
+        >
+          <Icon name="shieldAlert" size={15} /> Problem files only
+        </button>
+        {anyFilter && (
+          <Button variant="ghost" onClick={() => { setQ(''); setDateFilter(''); setCategory(''); setStorage(''); setRegion(''); setStatus(''); setPage(0) }}>
+            Clear filters
           </Button>
         )}
       </div>
-      {files.error && <div className="p-4"><ErrorNote>{files.error}</ErrorNote></div>}
-      <div className={cx('overflow-x-auto transition-opacity', files.loading && files.data && 'opacity-80')}>
-        <table className="w-full min-w-[880px]">
-          <thead>
-            <tr><Th>Name</Th><Th>Category</Th><Th right>Size</Th><Th>Storage</Th><Th>Region</Th><Th>Integrity</Th><Th>Uploaded</Th><Th right>Quick Actions</Th></tr>
-          </thead>
-          <tbody>
-            {filteredItems.map((f) => (
-              <tr key={f.id} className="cursor-pointer hover:bg-card-2" onClick={() => setSelected(f)}>
-                <Td className="max-w-[260px]">
-                  <span className="flex items-center gap-1.5">
-                    {f.encrypted && <Icon name="lock" size={12} className="shrink-0 text-accent" aria-label="encrypted" />}
-                    <span className="truncate text-ink" title={f.originalName}>{f.originalName}</span>
+
+      {files.error && <ErrorNote>{files.error}</ErrorNote>}
+
+      <div className={cx('transition-opacity', files.loading && files.data && 'opacity-80')}>
+        <div className={cx('hidden border-b border-white/[0.07] pb-2.5 text-xs font-medium text-ink-3', ROW_GRID)}>
+          <span>File</span>
+          <span className="text-right">Size</span>
+          <span>Stored on</span>
+          <span>Status</span>
+          <span>Added</span>
+          <span className="w-[11.5rem] text-right">Actions</span>
+        </div>
+        <ul>
+          {filteredItems.map((f) => (
+            <li key={f.id}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelected(f)}
+                onKeyDown={(e) => { if (e.key === 'Enter') setSelected(f) }}
+                className={cx('group cursor-pointer border-b border-white/[0.05] py-4 transition-colors hover:bg-white/[0.03]', ROW_GRID)}
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.06]" style={{ color: CATEGORY_COLOR[f.category] }}>
+                    <Icon name={CATEGORY_ICON[f.category]} size={20} />
                   </span>
-                </Td>
-                <Td><CategoryTag category={f.category} /></Td>
-                <Td right>{bytes(f.sizeBytes)}</Td>
-                <Td>
-                  <span className="flex items-center gap-1.5">
-                    <StorageTag storage={f.storageBackend} />
-                    {f.failover && <Badge tone="warn" title={`Primary ${f.intendedStorage} was unavailable`}>failover</Badge>}
-                  </span>
-                </Td>
-                <Td>{f.region ?? '—'}{f.severity ? <span className="text-ink-3"> · {f.severity}</span> : ''}</Td>
-                <Td>
-                  {f.status === 'CORRUPTED' ? <Badge tone="crit" icon="shieldAlert">corrupted</Badge>
-                    : f.lastVerifyOk ? <Badge tone="good" icon="shieldCheck">verified</Badge>
-                      : <span className="text-[11px] text-ink-3">not checked</span>}
-                </Td>
-                <Td><span className="num text-ink-2">{dateTime(f.createdAt)}</span></Td>
-                <Td right>
-                  <span className="inline-flex items-center gap-1">
-                    <Button className="h-6 px-2 text-[11px]" icon="download" title="Download" aria-label="Download" onClick={(e) => void quickDownload(e, f)} />
-                    <Button className="h-6 px-2 text-[11px]" icon="shieldCheck" busy={verifyingId === f.id} onClick={(e) => void quickVerify(e, f)}>
-                      Verify
-                    </Button>
-                  </span>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {files.data && filteredItems.length === 0 && <div className="p-4"><Empty>No files match these filters.</Empty></div>}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      {f.encrypted && <Icon name="lock" size={13} className="shrink-0 text-accent-strong" aria-label="encrypted" />}
+                      <span className="truncate text-[15px] font-medium" title={f.originalName}>{f.originalName}</span>
+                    </div>
+                    <div className="truncate text-sm text-ink-3">
+                      {CATEGORY_LABEL[f.category]}{f.region ? ` · ${f.region}` : ''}{f.severity ? ` · ${f.severity.charAt(0) + f.severity.slice(1).toLowerCase()}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="num mt-2 text-sm text-ink-2 md:mt-0 md:text-right">{bytes(f.sizeBytes)}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 md:mt-0">
+                  <StorageTag storage={f.storageBackend} />
+                  {f.failover && <Badge tone="warn" title={`The usual place (${f.intendedStorage}) was unavailable, so this is on a backup storage`}>on backup</Badge>}
+                </div>
+                <div className="mt-1 md:mt-0">
+                  {f.status === 'CORRUPTED' ? <Badge tone="crit" icon="shieldAlert">Problem found</Badge>
+                    : f.lastVerifyOk ? <Badge tone="good" icon="shieldCheck">Checked</Badge>
+                      : <span className="text-sm text-ink-3">Not checked yet</span>}
+                </div>
+                <div className="mt-1 text-sm text-ink-3 md:mt-0" title={dateTime(f.createdAt)}>{ago(f.createdAt)}</div>
+                <div className="mt-3 flex items-center gap-2 md:mt-0 md:w-[11.5rem] md:justify-end">
+                  <Button icon="download" title="Download" aria-label="Download" onClick={(e) => void quickDownload(e, f)}>Download</Button>
+                  <Button icon="shieldCheck" busy={verifyingId === f.id} title="Check that the file is intact" onClick={(e) => void quickVerify(e, f)}>Check</Button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+        {files.data && filteredItems.length === 0 && (
+          <Empty icon="search">{anyFilter ? 'No files match these filters. Try clearing one of them.' : 'No files yet. Send the first one with the box above.'}</Empty>
+        )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-xs text-ink-3 md:px-6">
-        <span>
-          Page <strong className="text-ink">{page + 1}</strong> of <strong className="text-ink">{computedTotalPages}</strong>
-        </span>
+
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-sm text-ink-3">
+        <span>Page <strong className="text-ink">{page + 1}</strong> of <strong className="text-ink">{computedTotalPages}</strong></span>
         <div className="flex flex-wrap items-center gap-2">
-          <form onSubmit={jumpToPage} className="mr-1 flex items-center gap-1.5">
-            <span className="text-[11px] text-ink-3">Go to page:</span>
-            <input
-              type="number"
-              min={1}
-              max={computedTotalPages}
-              placeholder={String(page + 1)}
-              value={pageInput}
-              onChange={(e) => setPageInput(e.target.value)}
-              className="h-8 w-16 rounded-md border border-edge bg-page px-2 text-center text-xs text-ink num focus:border-accent focus:outline-none"
-              aria-label="Go to page number"
-            />
-            <Button type="submit" className="h-8 px-2.5">Go</Button>
-          </form>
-          <Button disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Previous</Button>
+          <Button icon="chevronLeft" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))} aria-label="Previous page" />
           {pageItems.map((item, idx) =>
             item === 'ellipsis' ? (
-              <span key={`el-${idx}`} className="px-1.5 text-ink-3 select-none">…</span>
+              <span key={`el-${idx}`} className="px-1 text-ink-3 select-none">…</span>
             ) : (
               <button
                 key={item}
                 type="button"
                 onClick={() => setPage(item - 1)}
-                className={cx(
-                  'inline-flex h-8 min-w-[2rem] items-center justify-center rounded-md border px-2.5 text-xs font-medium transition-colors num',
-                  page + 1 === item
-                    ? 'border-accent bg-accent text-accent-ink font-semibold'
-                    : 'border-edge bg-card-2 text-ink-2 hover:bg-raise hover:text-ink'
-                )}
+                className={cx('num inline-flex h-9 min-w-[2.25rem] items-center justify-center rounded-xl px-2.5 text-sm font-medium transition-colors',
+                  page + 1 === item ? 'bg-accent text-accent-ink' : 'bg-white/[0.05] text-ink-2 hover:bg-white/[0.1] hover:text-ink')}
               >
                 {item}
               </button>
             )
           )}
-          <Button disabled={!files.data?.hasMore && page + 1 >= computedTotalPages} onClick={() => setPage((p) => p + 1)}>Next</Button>
+          <Button icon="chevronRight" disabled={!files.data?.hasMore && page + 1 >= computedTotalPages} onClick={() => setPage((p) => p + 1)} aria-label="Next page" />
+          <form onSubmit={jumpToPage} className="ml-2 flex items-center gap-1.5">
+            <input
+              type="number"
+              min={1}
+              max={computedTotalPages}
+              placeholder="Page"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              className="num h-9 w-16 rounded-xl border border-white/10 bg-white/[0.04] px-2 text-center text-sm text-ink focus:border-accent/70 focus:outline-none"
+              aria-label="Go to page number"
+            />
+          </form>
         </div>
       </div>
-      <Modal open={selected !== null} onClose={() => setSelected(null)} title={selected?.originalName ?? ''} wide>
+
+      <Drawer
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title={selected?.originalName ?? ''}
+        subtitle={selected ? `${CATEGORY_LABEL[selected.category]} · ${bytes(selected.sizeBytes)} · added ${ago(selected.createdAt)} by ${selected.uploadedBy}` : undefined}
+        width="max-w-2xl"
+      >
         {selected && <FileDetails file={selected} onChanged={() => files.refresh()} />}
-      </Modal>
+      </Drawer>
     </Card>
   )
 }

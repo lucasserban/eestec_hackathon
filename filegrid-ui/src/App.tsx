@@ -3,7 +3,7 @@ import { api, canManageAlerts, currentRole, currentUser, errorMessage, getToken,
 import { useAlertStream, usePoll } from './hooks'
 import type { Alert, MyTask, Overview } from './types'
 import { REGIONS } from './types'
-import { Badge, Button, ErrorNote, Field, Modal, cx, inputClass } from './components/ui'
+import { Avatar, Badge, Button, ErrorNote, Field, Modal, cx, inputClass } from './components/ui'
 import { Icon, type IconName } from './components/icons'
 import { ago } from './format'
 import { FilesTab } from './tabs/FilesTab'
@@ -16,24 +16,28 @@ import { ChaosTab } from './tabs/ChaosTab'
 import { UsersTab } from './tabs/UsersTab'
 
 type TabId = 'files' | 'tasks' | 'alerts' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
+type NavGroup = 'work' | 'dispatch' | 'system'
 
-const ALL_TABS: { id: TabId; label: string; icon: IconName; roles: AppRole[] }[] = [
-  { id: 'files', label: 'Files & Upload', icon: 'file', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
-  { id: 'tasks', label: 'My Tasks', icon: 'clipboard', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
-  { id: 'alerts', label: 'Business Alerts', icon: 'alert', roles: ['DISPATCH'] },
-  { id: 'observability', label: 'Observability', icon: 'activity', roles: ['ADMIN'] },
-  { id: 'intelligence', label: 'Business & Grid', icon: 'map', roles: ['DISPATCH', 'ADMIN'] },
-  { id: 'policies', label: 'Policies', icon: 'route', roles: ['ADMIN'] },
-  { id: 'chaos', label: 'Demo Tools', icon: 'zap', roles: ['ADMIN'] },
-  { id: 'users', label: 'Users & Roles', icon: 'lock', roles: ['ADMIN'] },
+const ALL_TABS: { id: TabId; label: string; hint: string; icon: IconName; group: NavGroup; roles: AppRole[] }[] = [
+  { id: 'files', label: 'Files & Upload', hint: 'Send and find files', icon: 'file', group: 'work', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
+  { id: 'tasks', label: 'My Tasks', hint: 'Jobs assigned to you', icon: 'clipboard', group: 'work', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
+  { id: 'alerts', label: 'Incidents', hint: 'Alerts and dispatch tickets', icon: 'alert', group: 'dispatch', roles: ['DISPATCH', 'ADMIN'] },
+  { id: 'intelligence', label: 'Grid insights', hint: 'How the grid and the system behave', icon: 'map', group: 'dispatch', roles: ['DISPATCH', 'ADMIN'] },
+  { id: 'observability', label: 'Observability', hint: 'Live system health', icon: 'activity', group: 'system', roles: ['ADMIN'] },
+  { id: 'policies', label: 'Policies', hint: 'Where each kind of file is stored', icon: 'route', group: 'system', roles: ['ADMIN'] },
+  { id: 'chaos', label: 'Demo Tools', hint: 'Simulators and failure tests', icon: 'zap', group: 'system', roles: ['ADMIN'] },
+  { id: 'users', label: 'Users & Roles', hint: 'Who can do what', icon: 'lock', group: 'system', roles: ['ADMIN'] },
 ]
+
+const GROUP_LABEL: Record<NavGroup, string> = { work: 'Work', dispatch: 'Dispatch', system: 'System' }
+const ROLE_LABEL: Record<AppRole, string> = { FIELD: 'Field crew', DISPATCH: 'Dispatcher', ADMIN: 'Administrator' }
 
 /** Filter visible tabs by role (FIELD, DISPATCH, ADMIN). The API enforces permissions too. */
 function visibleTabs() {
   const role = currentRole()
   return ALL_TABS.filter((t) => t.roles.includes(role)).map((t) => {
-    if (t.id === 'files' && role === 'FIELD') return { ...t, label: 'Field Upload (Mobile)' }
-    if (t.id === 'files' && role === 'DISPATCH') return { ...t, label: 'Stored Files & Dispatch' }
+    if (t.id === 'files' && role === 'FIELD') return { ...t, label: 'Send a file', hint: 'Upload a video or a fault record' }
+    if (t.id === 'files' && role === 'DISPATCH') return { ...t, label: 'Files', hint: 'Find, check and download files' }
     return t
   })
 }
@@ -55,7 +59,7 @@ export default function App() {
 }
 
 function Login({ onLogin }: { onLogin: () => void }) {
-  const [username, setUsername] = useState('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -76,27 +80,71 @@ function Login({ onLogin }: { onLogin: () => void }) {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center px-4 py-10">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-line bg-card p-6">
-        <div className="flex items-center gap-3">
-          <img src="/ppc_logo.png" alt="PPC" className="h-9 w-auto object-contain" />
-          <div className="border-l border-line pl-3">
-            <p className="text-xs text-ink-3">Rețele Electrice România · secure file routing</p>
-          </div>
+    <main className="grid min-h-full lg:grid-cols-[1.1fr_1fr]">
+      <section className="relative hidden overflow-hidden border-r border-white/[0.06] lg:flex lg:flex-col lg:justify-between lg:p-14">
+        <GridArt />
+        <img src="/ppc_logo.png" alt="PPC" className="relative h-11 w-auto self-start object-contain" />
+        <div className="relative max-w-md">
+          <h1 className="text-4xl font-semibold leading-[1.15] tracking-tight text-ink">Every file from the field,<br /><span className="text-accent-strong">safe and accounted for.</span></h1>
+          <p className="mt-5 text-base leading-relaxed text-ink-2">Meter readings, fault records, customer documents and drone videos arrive in one place, are checked, and reach the right people.</p>
         </div>
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wide text-ink-3">Username</span>
-          <input className={inputClass} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wide text-ink-3">Password</span>
-          <input className={inputClass} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus />
-        </label>
-        <ErrorNote>{error}</ErrorNote>
-        <Button type="submit" variant="primary" busy={busy} className="w-full">Sign in</Button>
-        <p className="text-[11px] leading-relaxed text-ink-3">Credentials are generated into <code className="font-mono">.env</code> by <code className="font-mono">./start.sh</code> and printed at the end of startup.</p>
-      </form>
+        <p className="relative text-xs text-ink-3">Rețele Electrice România · FileGrid</p>
+      </section>
+      <section className="flex items-center justify-center px-6 py-12">
+        <form onSubmit={submit} className="fg-rise w-full max-w-sm space-y-6">
+          <img src="/ppc_logo.png" alt="PPC" className="h-9 w-auto object-contain lg:hidden" />
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
+            <p className="mt-1.5 text-sm text-ink-3">Sign in to continue.</p>
+          </div>
+          <div className="space-y-4">
+            <Field label="Username">
+              <input className={cx(inputClass, 'h-12 text-base')} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus placeholder="Your username" />
+            </Field>
+            <Field label="Password">
+              <input className={cx(inputClass, 'h-12 text-base')} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" placeholder="Your password" />
+            </Field>
+          </div>
+          <ErrorNote>{error}</ErrorNote>
+          <Button type="submit" variant="primary" size="lg" busy={busy} className="w-full">Sign in</Button>
+          <p className="text-xs leading-relaxed text-ink-3">Forgot your password? Ask your administrator to reset it.</p>
+        </form>
+      </section>
     </main>
+  )
+}
+
+/** Quiet decoration for the login screen: a faint power-grid of nodes and lines. */
+function GridArt() {
+  const nodes: [number, number][] = [[12, 18], [34, 10], [58, 22], [82, 12], [22, 46], [48, 42], [70, 50], [90, 38], [14, 76], [40, 70], [64, 82], [86, 72]]
+  const links: [number, number][] = [[0, 1], [1, 2], [2, 3], [0, 4], [1, 5], [2, 5], [3, 7], [4, 5], [5, 6], [6, 7], [4, 8], [5, 9], [6, 10], [7, 11], [8, 9], [9, 10], [10, 11]]
+  return (
+    <svg className="absolute inset-0 h-full w-full opacity-60" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      {links.map(([a, b], i) => (
+        <line key={i} x1={nodes[a][0]} y1={nodes[a][1]} x2={nodes[b][0]} y2={nodes[b][1]} stroke="rgba(79,211,230,0.16)" strokeWidth="0.18" />
+      ))}
+      {nodes.map(([x, y], i) => (
+        <g key={i}>
+          <circle cx={x} cy={y} r="2.6" fill="rgba(34,184,207,0.07)" />
+          <circle cx={x} cy={y} r="0.7" fill="rgba(79,211,230,0.7)" />
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+function NavItem({ t, active, badge, onClick }: { t: { id: TabId; label: string; icon: IconName }; active: boolean; badge?: { n: number; tone: 'accent' | 'crit' }; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined}
+            className={cx('group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-[15px] transition-colors md:py-2.5 md:text-sm',
+              active ? 'bg-white/[0.08] font-medium text-ink' : 'text-ink-3 hover:bg-white/[0.04] hover:text-ink')}>
+      {active && <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-accent" />}
+      <Icon name={t.icon} size={18} className={active ? 'text-accent-strong' : ''} />
+      <span className="flex-1">{t.label}</span>
+      {badge && badge.n > 0 && (
+        <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-semibold', badge.tone === 'crit' ? 'bg-crit/20 text-[#ff8f8f]' : 'bg-accent/20 text-accent-strong')}>{badge.n}</span>
+      )}
+    </button>
   )
 }
 
@@ -128,92 +176,112 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     window.location.hash = t
     setTab(t)
     setMenuOpen(false)
+    window.scrollTo({ top: 0 })
   }
 
   const ov = overview.data
   const activeAlertCount = ov?.activeAlerts.length ?? 0
-  const roleTone = role === 'ADMIN' ? 'warn' : role === 'DISPATCH' ? 'accent' : 'good'
+  const tabs = visibleTabs()
+  const groups = (['work', 'dispatch', 'system'] as NavGroup[]).filter((g) => tabs.some((t) => t.group === g))
+  const badgeFor = (t: TabId) =>
+    t === 'tasks' ? { n: openTasks, tone: 'accent' as const } : t === 'alerts' ? { n: activeAlertCount, tone: 'crit' as const } : undefined
+  const user = currentUser()
+
+  const nav = (
+    <nav id="main-nav" aria-label="Sections" className="space-y-6">
+      {groups.map((g) => (
+        <div key={g} className="space-y-1">
+          {groups.length > 1 && <div className="px-3.5 pb-1 text-[11px] font-medium uppercase tracking-[0.14em] text-ink-3/80">{GROUP_LABEL[g]}</div>}
+          {tabs.filter((t) => t.group === g).map((t) => (
+            <NavItem key={t.id} t={t} active={tab === t.id} badge={badgeFor(t.id)} onClick={() => go(t.id)} />
+          ))}
+        </div>
+      ))}
+    </nav>
+  )
+
   return (
-    <div className="min-h-full">
-      <header className="sticky top-0 z-40 border-b border-line bg-page/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-8 md:flex-wrap md:px-14 lg:px-20">
-          <div className="flex shrink-0 items-center gap-3">
-            <img src="/ppc_logo.png" alt="PPC" className="h-8 w-auto object-contain" />
-            <div className="border-l border-line pl-3 leading-tight">
-              <div className="text-sm font-semibold text-ink">FileGrid</div>
-            </div>
+    <div className="min-h-full md:pl-64">
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-white/[0.06] bg-side/85 px-4 py-6 backdrop-blur-xl md:flex">
+        <div className="flex items-center gap-3 px-2 pb-8">
+          <img src="/ppc_logo.png" alt="PPC" className="h-8 w-auto object-contain" />
+          <div className="border-l border-white/10 pl-3 leading-tight">
+            <div className="text-[15px] font-semibold">FileGrid</div>
+            <div className="text-[11px] text-ink-3">Rețele Electrice</div>
           </div>
-          <div className="ml-auto flex min-w-0 items-center gap-2 md:gap-3">
-            {ov && !isField() && <span className="hidden font-mono text-xs text-ink-3 lg:inline" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</span>}
-            {overview.error && (
-              <span className="absolute left-4 top-full mt-2 sm:left-8 md:static md:mt-0"><Badge tone="crit" icon="wifiOff">API unreachable</Badge></span>
-            )}
-            {canAlert && (
-              <span className="hidden md:inline-flex">
-                <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)}>Trigger Alert</Button>
-              </span>
-            )}
-            <span className="hidden md:inline-flex"><Badge tone={roleTone}>{currentUser()} · {role}</Badge></span>
-            <span className="hidden md:inline-flex"><Button variant="ghost" icon="logout" onClick={onLogout}>Sign out</Button></span>
-            <button type="button" onClick={() => setConfirmOut(true)} title="Sign out" aria-label={`Signed in as ${currentUser()} (${role}). Sign out`}
-                    className="min-w-0 max-w-[11rem] overflow-hidden rounded-md md:hidden">
-              <Badge tone={roleTone} icon="logout">{currentUser()} · {role}</Badge>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{nav}</div>
+        <div className="mt-4 space-y-3 border-t border-white/[0.06] pt-4">
+          {ov && !isField() && <div className="px-2 font-mono text-[11px] text-ink-3" title="API replica that served the last poll — changes when scaled out">served by {ov.servedBy}</div>}
+          <button type="button" onClick={() => setConfirmOut(true)} title="Sign out"
+                  className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-white/[0.05]">
+            <Avatar name={user} size={34} />
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-sm font-medium">{user}</span>
+              <span className="block text-xs text-ink-3">{ROLE_LABEL[role]}</span>
+            </span>
+            <Icon name="logout" size={16} className="text-ink-3" />
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-page/85 backdrop-blur-xl md:hidden">
+        <div className="flex items-center gap-3 px-4 py-3">
+          <img src="/ppc_logo.png" alt="PPC" className="h-7 w-auto object-contain" />
+          <span className="text-[15px] font-semibold">FileGrid</span>
+          <div className="ml-auto flex items-center gap-2.5">
+            {overview.error && <Badge tone="crit" icon="wifiOff">Offline</Badge>}
+            <button type="button" onClick={() => setConfirmOut(true)} title="Sign out" aria-label={`Signed in as ${user} (${ROLE_LABEL[role]}). Sign out`}
+                    className="flex items-center gap-2 rounded-full bg-white/[0.06] py-1 pl-1 pr-3">
+              <Avatar name={user} size={28} />
+              <span className="max-w-[6.5rem] truncate text-xs font-medium">{user}</span>
             </button>
-            <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="main-nav"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge bg-card-2 text-ink hover:bg-raise md:hidden">
-              <Icon name={menuOpen ? 'x' : 'menu'} size={18} />
+            <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="mobile-nav"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-ink">
+              <Icon name={menuOpen ? 'x' : 'menu'} size={20} />
             </button>
           </div>
         </div>
-        <nav id="main-nav" className={cx('mx-auto max-w-6xl flex-col gap-1 px-4 pb-2 sm:px-8 md:flex md:flex-row md:justify-between md:gap-3 md:overflow-x-auto md:px-14 md:pb-0 lg:px-20', menuOpen ? 'flex' : 'hidden')} aria-label="Sections">
-          {visibleTabs().map((t) => (
-            <button key={t.id} type="button" onClick={() => go(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-                    className={cx('inline-flex w-full items-center gap-2 whitespace-nowrap border-b-0 border-l-2 px-3.5 py-3 text-sm font-medium transition-colors md:w-auto md:border-b-2 md:border-l-0',
-                      tab === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}>
-              <Icon name={t.icon} size={16} />
-              <span>{t.label}</span>
-              {t.id === 'tasks' && openTasks > 0 && (
-                <span className="rounded-full bg-accent/25 px-1.5 py-0.5 text-[10px] font-semibold text-accent">{openTasks}</span>
-              )}
-              {t.id === 'alerts' && activeAlertCount > 0 && (
-                <span className="rounded-full bg-crit/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#ff8f8f]">
-                  {activeAlertCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
+        {menuOpen && (
+          <div id="mobile-nav" className="fg-rise max-h-[calc(100vh-4.5rem)] overflow-y-auto border-t border-white/[0.06] px-3 pb-4 pt-3">{nav}</div>
+        )}
       </header>
 
-      <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Sign out?">
-        <div className="space-y-4">
-          <p className="text-sm text-ink-2">You are signed in as {currentUser()} ({role}).</p>
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setConfirmOut(false)}>Cancel</Button>
-            <Button variant="primary" icon="logout" onClick={onLogout}>Sign out</Button>
-          </div>
-        </div>
-      </Modal>
+      {/* Desktop status strip */}
+      <div className="sticky top-0 z-20 hidden items-center justify-end gap-3 px-10 pt-5 md:flex">
+        {overview.error && <Badge tone="crit" icon="wifiOff">API unreachable</Badge>}
+        {canAlert && <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)}>Trigger Alert</Button>}
+      </div>
 
       {canAlert && (
         <Button variant="primary" icon="alert" onClick={() => setAlertModal(true)} aria-label="Trigger Alert"
-                className="fixed bottom-5 right-5 z-40 h-12! w-12! rounded-full! shadow-lg md:hidden" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
+                className="fixed bottom-5 right-5 z-40 h-14! w-14! rounded-full! shadow-xl md:hidden" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
       )}
+
+      <Modal open={confirmOut} onClose={() => setConfirmOut(false)} title="Sign out?">
+        <div className="space-y-5">
+          <p className="text-sm text-ink-2">You are signed in as <strong className="text-ink">{user}</strong> ({ROLE_LABEL[role]}).</p>
+          <div className="flex justify-end gap-2">
+            <Button size="lg" onClick={() => setConfirmOut(false)}>Stay signed in</Button>
+            <Button variant="primary" size="lg" icon="logout" onClick={onLogout}>Sign out</Button>
+          </div>
+        </div>
+      </Modal>
 
       <TaskToast tasks={mine.data} onOpen={() => go('tasks')} />
 
       {!isField() && (
         <AlertToast
           alerts={ov?.activeAlerts ?? []}
-          actionLabel={role === 'DISPATCH' ? 'Open in Business Alerts →' : 'Open in Observability →'}
-          onOpen={() => {
-            go(role === 'DISPATCH' ? 'alerts' : 'observability')
-          }}
+          actionLabel="Open in Incidents →"
+          onOpen={() => go('alerts')}
         />
       )}
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 md:px-14 md:py-10 lg:px-20">
-        {tab === 'files' && <FilesTab />}
+      <main key={tab} className="mx-auto max-w-6xl px-5 pb-24 pt-6 md:px-10 md:pb-16 md:pt-4">
+        {tab === 'files' && <FilesTab openTasks={openTasks} onOpenTasks={() => go('tasks')} />}
         {tab === 'tasks' && <MyTasksTab tasks={mine.data} onChanged={() => { mine.refresh(); overview.refresh() }} />}
         {tab === 'alerts' && <AlertsTab overview={ov} version={alertsVersion} onChanged={() => { overview.refresh(); mine.refresh() }} />}
         {tab === 'policies' && <PoliciesTab overview={ov} onChanged={overview.refresh} />}
