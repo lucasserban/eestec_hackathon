@@ -133,6 +133,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/uploads/*/chunk").hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/uploads/*/chunks/*").hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/uploads/*").hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
+                        // Every signed-in user: live alert feed and the tickets assigned to them.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/alerts/mine", "/api/v1/alerts/stream")
+                                .hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/alerts/*/accept").hasAnyRole("ADMIN", "DISPATCH", "FIELD", "USER")
                         // Dispatch & Admin: Observability, Business & Grid intelligence, and manual/active Alerts.
                         .requestMatchers(HttpMethod.GET, "/api/v1/metrics/summary", "/api/v1/metrics/timeseries",
                                 "/api/v1/analytics/**", "/api/v1/alerts", "/api/v1/alerts/**", "/api/v1/traces").hasAnyRole("ADMIN", "DISPATCH")

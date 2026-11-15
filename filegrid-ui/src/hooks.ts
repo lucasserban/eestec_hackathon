@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, errorMessage } from './api'
+import { api, errorMessage, getToken } from './api'
 
 /**
  * Polls an endpoint. Keeps the previous data while refetching (no skeleton
@@ -41,6 +41,58 @@ export function usePoll<T>(path: string | null, intervalMs: number, deps: unknow
   }, [path, intervalMs, ...deps])
 
   return { data, error, loading, refresh, setData }
+}
+
+/**
+ * Live "alerts changed" push (Server-Sent Events). EventSource cannot send the
+ * Authorization header, so the stream is read with fetch. Reconnects with a
+ * short back-off; polling elsewhere stays as the safety net.
+ */
+export function useAlertStream(onChange: () => void) {
+  const cb = useRef(onChange)
+  cb.current = onChange
+  useEffect(() => {
+    let stopped = false
+    let ctrl: AbortController | null = null
+    let retry = 1000
+    const run = async () => {
+      while (!stopped) {
+        ctrl = new AbortController()
+        try {
+          const res = await fetch('/api/v1/alerts/stream', {
+            headers: { Accept: 'text/event-stream', Authorization: `Bearer ${getToken() ?? ''}` },
+            signal: ctrl.signal,
+          })
+          if (!res.ok || !res.body) throw new Error(`stream HTTP ${res.status}`)
+          retry = 1000
+          const reader = res.body.getReader()
+          const dec = new TextDecoder()
+          let buf = ''
+          while (!stopped) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += dec.decode(value, { stream: true })
+            let i: number
+            while ((i = buf.indexOf('\n\n')) >= 0) {
+              const block = buf.slice(0, i)
+              buf = buf.slice(i + 2)
+              if (/^event: ?alerts/m.test(block)) cb.current()
+            }
+          }
+        } catch {
+          /* network drop or abort: retry below */
+        }
+        if (stopped) return
+        await new Promise((r) => window.setTimeout(r, retry))
+        retry = Math.min(retry * 2, 15000)
+      }
+    }
+    void run()
+    return () => {
+      stopped = true
+      ctrl?.abort()
+    }
+  }, [])
 }
 
 export function useLocalState<T>(key: string, initial: T): [T, (v: T) => void] {

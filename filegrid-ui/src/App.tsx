@@ -1,23 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, canManageAlerts, currentRole, currentUser, errorMessage, getToken, isField, setToken, type AppRole } from './api'
-import { usePoll } from './hooks'
-import type { Alert, Overview } from './types'
+import { useAlertStream, usePoll } from './hooks'
+import type { Alert, MyTask, Overview } from './types'
 import { REGIONS } from './types'
 import { Badge, Button, ErrorNote, Field, Modal, cx, inputClass } from './components/ui'
 import { Icon, type IconName } from './components/icons'
 import { ago } from './format'
 import { FilesTab } from './tabs/FilesTab'
 import { AlertsTab } from './tabs/AlertsTab'
+import { MyTasksTab, TaskToast, openTaskCount } from './tabs/MyTasksTab'
 import { PoliciesTab } from './tabs/PoliciesTab'
 import { ObservabilityTab } from './tabs/ObservabilityTab'
 import { IntelligenceTab } from './tabs/IntelligenceTab'
 import { ChaosTab } from './tabs/ChaosTab'
 import { UsersTab } from './tabs/UsersTab'
 
-type TabId = 'files' | 'alerts' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
+type TabId = 'files' | 'tasks' | 'alerts' | 'policies' | 'observability' | 'intelligence' | 'chaos' | 'users'
 
 const ALL_TABS: { id: TabId; label: string; icon: IconName; roles: AppRole[] }[] = [
   { id: 'files', label: 'Files & Upload', icon: 'file', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
+  { id: 'tasks', label: 'My Tasks', icon: 'clipboard', roles: ['FIELD', 'DISPATCH', 'ADMIN'] },
   { id: 'alerts', label: 'Business Alerts', icon: 'alert', roles: ['DISPATCH'] },
   { id: 'observability', label: 'Observability', icon: 'activity', roles: ['ADMIN'] },
   { id: 'intelligence', label: 'Business & Grid', icon: 'map', roles: ['DISPATCH', 'ADMIN'] },
@@ -104,6 +106,15 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [confirmOut, setConfirmOut] = useState(false)
   const overview = usePoll<Overview>('/api/v1/metrics/overview', 3000)
+  const mine = usePoll<MyTask[]>('/api/v1/alerts/mine', 4000)
+  const [alertsVersion, setAlertsVersion] = useState(0)
+  // Server push: refresh everything alert-related the moment an alert/ticket changes.
+  useAlertStream(() => {
+    overview.refresh()
+    mine.refresh()
+    setAlertsVersion((v) => v + 1)
+  })
+  const openTasks = openTaskCount(mine.data)
   const role = currentRole()
   const canAlert = canManageAlerts()
 
@@ -161,6 +172,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
                       tab === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}>
               <Icon name={t.icon} size={16} />
               <span>{t.label}</span>
+              {t.id === 'tasks' && openTasks > 0 && (
+                <span className="rounded-full bg-accent/25 px-1.5 py-0.5 text-[10px] font-semibold text-accent">{openTasks}</span>
+              )}
               {t.id === 'alerts' && activeAlertCount > 0 && (
                 <span className="rounded-full bg-crit/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#ff8f8f]">
                   {activeAlertCount}
@@ -186,6 +200,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
                 className="fixed bottom-5 right-5 z-40 h-12! w-12! rounded-full! shadow-lg md:hidden" style={{ right: 'max(1.25rem, env(safe-area-inset-right))', bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }} />
       )}
 
+      <TaskToast tasks={mine.data} onOpen={() => go('tasks')} />
+
       {!isField() && (
         <AlertToast
           alerts={ov?.activeAlerts ?? []}
@@ -198,7 +214,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 md:px-14 md:py-10 lg:px-20">
         {tab === 'files' && <FilesTab />}
-        {tab === 'alerts' && <AlertsTab overview={ov} onChanged={overview.refresh} />}
+        {tab === 'tasks' && <MyTasksTab tasks={mine.data} onChanged={() => { mine.refresh(); overview.refresh() }} />}
+        {tab === 'alerts' && <AlertsTab overview={ov} version={alertsVersion} onChanged={() => { overview.refresh(); mine.refresh() }} />}
         {tab === 'policies' && <PoliciesTab overview={ov} onChanged={overview.refresh} />}
         {tab === 'observability' && <ObservabilityTab overview={ov} />}
         {tab === 'intelligence' && <IntelligenceTab />}
