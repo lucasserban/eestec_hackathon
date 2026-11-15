@@ -413,14 +413,35 @@ flowchart TB
 flowchart LR
   A["./start.sh"] --> B[".env missing?"]
   B -->|"yes"| C["copy .env.example,<br/>fill every secret randomly<br/>(passwords, AES master key, JWT key, API key)"]
-  B -->|"no"| D
-  C --> D["docker compose up --build -d<br/>(--scale N optional)"]
-  D --> E["gateway generates CA + server cert"]
+  B -->|"no"| K
+  C --> K["download pinned k3d (+ kubectl),<br/>create the cluster, build + load images"]
+  K --> D["kubectl apply: API (HPA 1-6), gateway, UI,<br/>PostgreSQL x2, MinIO, FTP, Prometheus, Grafana,<br/>simulator, notifier, NetworkPolicies<br/>(--compose: docker compose up --build -d)"]
+  D --> E["CA + server cert generated once,<br/>kept in a Secret shared by all gateway pods"]
   D --> F["API runs Flyway V1__init.sql<br/>seeds routing policies"]
   E --> G["wait for HTTPS health"]
   F --> G
   G --> H["export filegrid-ca.crt<br/>print URLs + admin credentials"]
 ```
+
+---
+
+## 12a. Kubernetes deployment (default of `./start.sh`)
+
+`./start.sh` runs the same stack as `docker-compose.yml` on a one-node k3d cluster. The mapping from the Compose topology:
+
+| Compose | Kubernetes |
+|---|---|
+| `filegrid-api` (`--scale N`) | Deployment behind a **headless Service** (DNS returns every ready pod) with an HPA: **1 to 6 pods** on CPU (60 % of 500 m) and memory (820 Mi). Scale-up: +2 pods per 30 s. Scale-down: after 10 calm minutes, 1 pod per 2 min. Pods get 330 s and a 10 s `preStop` sleep to finish transfers; a PodDisruptionBudget and `maxUnavailable: 0` rolling updates keep the API available |
+| `gateway` | Deployment (HPA 1 to 3) behind the only `LoadBalancer` Service. The nginx resolver is the cluster DNS and the upstream uses the API's fully qualified headless name (nginx ignores search domains), so `least_conn` balances **per request over every pod** and picks up new pods within 5 s. The CA and server certificate are generated once and kept in a Secret, so all gateway pods present the same certificate |
+| `postgres`, `blobstore-db`, `minio`, `ftp-server` | one StatefulSet each with a PersistentVolumeClaim. The FTP Service is headless: through a ClusterIP the passive data connections would go to the Service address, where only port 21 exists |
+| `upload-staging` volume | one PVC mounted by every API pod (hence a one-node cluster) |
+| `internal: true` networks | NetworkPolicies: storage pods accept traffic only from the API; the API only from the gateway, Prometheus and the notifier |
+| `prometheus` DNS discovery | Kubernetes pod discovery (`job="filegrid-api"` and `instance` unchanged, so dashboards and alert rules work as before) |
+| `simulator`, `discord-notifier` | single-replica Deployments (the notifier's watchdog and queue are in memory) |
+
+Limits: the stateful backends are single instances, the API is capped at 6 pods by the PostgreSQL connection budget (40 + 24 connections per pod against 300 and 200), and on local Docker the gateway sees the load balancer's address instead of the real client IP.
+
+`scripts/k8s-test.sh` checks these claims by behaviour (see the README's *Tests* section).
 
 ---
 
