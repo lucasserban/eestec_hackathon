@@ -25,9 +25,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Git Bash on Windows rewrites arguments that look like POSIX paths; docker and
-# kubectl arguments here are container paths, so keep them untouched.
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+# Note for Git Bash on Windows: it rewrites arguments that look like POSIX paths.
+# That must stay ON for the native curl.exe/k3d.exe/kubectl.exe (they need /c/...
+# turned into C:\...), and is switched off only for the one command that passes a
+# path INSIDE a container (see ensure_tls).
 
 MODE=k8s
 SCALE=""
@@ -71,6 +72,8 @@ fi
 # --- secrets -----------------------------------------------------------------
 rand_alnum() { ( set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c "$1" ); }
 rand_b64()   { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
+# GNU base64 decodes with -d, older BSD/macOS versions with -D.
+b64d()       { base64 -d 2>/dev/null || base64 -D; }
 
 secret_for() {
   case "$1" in
@@ -345,18 +348,18 @@ build_and_import_images() {
 ensure_tls() {
   if kn get secret filegrid-tls >/dev/null 2>&1; then
     # Always rewrite it: Compose mode exports its own, different CA to the same file.
-    kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | base64 -d > filegrid-ca.crt
+    kn get secret filegrid-tls -o 'go-template={{index .data "ca.crt"}}' | b64d > filegrid-ca.crt
     return
   fi
   c_info "Generating the local CA and TLS certificate..."
   local out ca crt key name b64
-  out="$(docker run --rm -e "TLS_CN=${PUBLIC_HOSTNAME:-localhost}" --entrypoint sh filegrid/gateway:local -c \
+  out="$(MSYS_NO_PATHCONV=1 docker run --rm -e "TLS_CN=${PUBLIC_HOSTNAME:-localhost}" --entrypoint sh filegrid/gateway:local -c \
     '/docker-entrypoint.d/15-filegrid-certs.sh >&2 && cd /etc/nginx/certs && for f in ca.crt server.crt server.key; do printf "%s " "$f"; base64 -w0 "$f"; echo; done')"
   while read -r name b64; do
     case "$name" in
-      ca.crt)     ca="$(printf '%s' "$b64" | base64 -d)" ;;
-      server.crt) crt="$(printf '%s' "$b64" | base64 -d)" ;;
-      server.key) key="$(printf '%s' "$b64" | base64 -d)" ;;
+      ca.crt)     ca="$(printf '%s' "$b64" | b64d)" ;;
+      server.crt) crt="$(printf '%s' "$b64" | b64d)" ;;
+      server.key) key="$(printf '%s' "$b64" | b64d)" ;;
     esac
   done <<< "$out"
   [[ -n "${ca:-}" && -n "${crt:-}" && -n "${key:-}" ]] || { c_err "TLS generation failed"; exit 1; }

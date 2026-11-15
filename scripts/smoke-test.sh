@@ -6,6 +6,7 @@
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib-runtime.sh
 [[ -f .env ]] || { echo "Run ./start.sh first (.env missing)"; exit 1; }
 set -a; source .env; set +a
 
@@ -30,7 +31,7 @@ TOKEN="$(curl -sS "${TLS[@]}" -H 'Content-Type: application/json' \
 [[ -n "$TOKEN" ]] && ok "admin login → JWT" || { bad "login failed"; exit 1; }
 http_redir="$(code "http://127.0.0.1:${HTTP_PORT:-80}/api/v1/health")"
 [[ "$http_redir" =~ ^30[18]$ ]] || http_redir="$(code "http://localhost:${HTTP_PORT:-80}/api/v1/health")"
-[[ "$http_redir" =~ ^30[18]$ ]] || http_redir="$(docker compose exec -T gateway sh -c 'wget -S --spider http://127.0.0.1:80/api/v1/health 2>&1' 2>/dev/null | awk '/HTTP\// {print $2}' | head -1)"
+[[ "$http_redir" =~ ^30[18]$ ]] || http_redir="$(rt_exec gateway sh -c 'wget -S --spider http://127.0.0.1:80/api/v1/health 2>&1' 2>/dev/null | awk '/HTTP\// {print $2}' | head -1)"
 [[ "$http_redir" =~ ^30[18]$ ]] && ok "plain HTTP redirected to HTTPS ($http_redir)" || bad "HTTP not redirected ($http_redir)"
 
 step "2. Meter readings: idempotent ingestion (zero duplication)"

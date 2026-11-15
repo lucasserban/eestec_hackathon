@@ -69,7 +69,20 @@ HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
 * The **gateway** (nginx) resolves the API's pod IPs through cluster DNS and balances per request with `least_conn`; it autoscales 1–3, the UI 1–2.
 * PostgreSQL ×2, MinIO, FTP, Prometheus and Grafana are single instances on persistent volumes. Only the stateless tier scales out. Chunked uploads are staged on a volume shared by all API pods (single-node cluster).
 * Storage backends only accept traffic from the API (NetworkPolicy), like the internal networks in Compose.
+* After a reboot or a Docker restart just run `./start.sh` again: it restarts the stopped cluster, keeps all data (about a minute) and rebuilds nothing that has not changed. `./start.sh --down` is the only command that deletes data.
 * Locally the gateway sees the cluster load balancer's address instead of the real client IP (a Docker Desktop/k3d limitation), so audit logs and login throttling cannot tell clients apart there.
+
+### Tests
+
+| Script | What it proves | Runs against |
+|---|---|---|
+| `scripts/smoke-test.sh` | ingestion, idempotency, resumable encrypted upload, tamper detection, policy change and failover, audit chain (≈1 min) | Kubernetes or Compose |
+| `scripts/security-test.sh` | TLS, auth and RBAC, JWT, PII protection, **network isolation checked on the live stack** | Kubernetes or Compose |
+| `scripts/validate-spec.sh` | the requirements of `FileGrid PPC.pdf`, section by section | Kubernetes or Compose |
+| `scripts/speed-test.sh` | burst ingestion, throughput per storage, constant memory for large files | Kubernetes or Compose |
+| `scripts/k8s-test.sh` | what only Kubernetes provides: per-request balancing across pods, pod kills and rolling restarts under traffic without errors, an upload surviving pod kills (shared staging), data surviving PostgreSQL/MinIO restarts, NetworkPolicy enforcement, autoscaling up under a storm (≈12 min; `--with-scale-down` also waits for the real scale-down, ≈25 min more; `--only=3,8` runs selected sections) | Kubernetes |
+
+The scripts find the running stack themselves (`scripts/lib-runtime.sh`). If neither the cluster nor Compose is running they fail instead of passing: a check that cannot run is a failure. `k8s-test.sh` temporarily raises the autoscaler minimum to 3 pods and restores it when it exits.
 
 ### Docker Compose mode
 
@@ -177,16 +190,16 @@ sequenceDiagram
 | Users upload, search, download | Files tab: drag & drop, filters (category/storage/region/status/free text incl. SHA-256 & trace id) | Files tab |
 | Meter simulator, configurable volume | `simulator/` — NORMAL 5/s, STORM 10x = 50/s, fault-record storms, duplicate replay | Demo & Chaos tab |
 | **10x spike in one category doesn't degrade others** | per-category bulkhead executors (`fault-executor`, …) + shared-nothing queues; analytics compare other categories' p95 during storms | Observability (bulkheads), Business tab §2 |
-| **Capacity grows by adding instances** | stateless API, shared staging volume, DB-backed state, DNS-resolved upstream in nginx & Prometheus | `./start.sh --scale 3`, "served by" in header |
+| **Capacity grows by adding instances** | stateless API, shared staging volume, DB-backed state; Kubernetes HPA adds API pods under load (1–6), DNS-resolved upstream in nginx, pod discovery in Prometheus | `./start.sh --status` during a storm, `./start.sh --scale 3`, "served by" in header |
 | **1 GB+ without proportional resources** | pure streaming everywhere: 8 MB S3 part buffer, 256 KB LO slices, 64 KB GCM segments, 5 MB chunks on disk | upload 512 MB, Grafana *JVM heap* panel stays flat |
 | p50/p95/p99, throughput, error rate per category & storage | Micrometer histogram `filegrid_operation_duration_seconds{category,storage,operation,status}` + DB operation log | Observability tab, Grafana |
 | Trace one operation request → storage | `X-Trace-Id` filter, MDC in JSON logs, persisted spans | Trace explorer, file timeline |
 | Automatic notification when a guarantee is at risk | alert evaluator (cluster-elected) + immediate alerts; UI banner, JSON logs, optional webhook, Prometheus rules | banner at the top |
-| Storages unreachable from outside | `storage-net` / `app-net` are `internal: true`; only the gateway publishes ports | `docker compose ps` |
+| Storages unreachable from outside | only the gateway Service is a LoadBalancer; a NetworkPolicy lets only the API reach the storage pods (Compose: `internal: true` networks) | `kubectl --context k3d-filegrid -n filegrid get svc`, `./scripts/security-test.sh` |
 | Encrypted external traffic, authenticated access | TLS at gateway (HSTS); JWT for users, API keys for devices, 2-min download tickets | login |
 | Breached storage doesn't expose PII | AES-256-GCM in FileGrid **before** any backend; per-file keys wrapped by a master key that never touches storage | tamper/download in a storage container shows ciphertext only |
 | No passwords/keys in repo | `.env` generated locally, git-ignored | `git grep` |
-| Storage failure doesn't stop other categories / lose confirmed files | per-backend circuit breaker, policy fallback, separate blobstore-db, real location stored per file | Chaos: outage toggle / `docker compose stop minio` |
+| Storage failure doesn't stop other categories / lose confirmed files | per-backend circuit breaker, policy fallback, separate blobstore-db, real location stored per file | Chaos: outage toggle / `kubectl --context k3d-filegrid -n filegrid scale statefulset/minio --replicas=0` |
 | Lossy/slow links: transfers complete or resume without intervention | chunk retries with backoff, server-side acknowledged-chunk list, resume after reload | "Unstable link" toggle, "Drop link" button |
 | Retries don't duplicate readings; corruption detected at retrieval | idempotency ledger + UNIQUE constraints; integrity check on every download | duplicate batch; tamper test |
 
@@ -201,7 +214,7 @@ Docker 29 on Ubuntu 26.04 (WSL2), 12 vCPU and 8 GB RAM, after a clean `./start.s
 | Benchmark, large 64 MB (write throughput) | **FTP 367 MB/s** · S3 164 MB/s · DB 77 MB/s |
 | Storm 10x (meters) | 49.7 readings/s acknowledged (11.1× normal), 0 % errors, 0 rejected, client p95 17 ms; fault/docs executors untouched |
 | 300 MB drone video | 60 resumable chunks → FTP, SHA-256 identical, download byte-identical; API container memory **393–436 MiB** throughout (while the benchmark and storm also ran) |
-| Real outage (`docker compose stop minio`) | S3 DOWN detected in ~6 s + CRITICAL alert; fault uploads failed over to DB in 56 ms; FTP files still downloadable; meters kept 50/s; after restart the alert auto-resolved and writes returned to S3 |
+| Real outage (`docker compose stop minio`; on Kubernetes `kubectl ... scale statefulset/minio --replicas=0`) | S3 DOWN detected in ~6 s + CRITICAL alert; fault uploads failed over to DB in 56 ms; FTP files still downloadable; meters kept 50/s; after restart the alert auto-resolved and writes returned to S3 |
 | API restart during traffic | simulator saw 75 × HTTP 502 from the gateway, retried every one: **0 readings lost**, 0 duplicated |
 | Duplicate replay (50 acknowledged readings) | 50 recognised, **0 stored**, 0 duplicate rows in the DB |
 | `--scale filegrid-api=3` | 3 healthy replicas, requests spread 13/11/6 by the gateway, all 3 auto-discovered by Prometheus |
@@ -212,7 +225,7 @@ Docker 29 on Ubuntu 26.04 (WSL2), 12 vCPU and 8 GB RAM, after a clean `./start.s
 
 Open the UI (`https://localhost`) and Grafana (`/grafana/`) side by side. Each step takes about 1 minute.
 
-1. **Single command & security.** Show `./start.sh` output; `docker compose ps` → only `gateway` publishes ports. `curl -k https://localhost/api/v1/files` → `401`. `git grep -i password -- ':!*.md'` → nothing secret.
+1. **Single command & security.** Show `./start.sh` output; `kubectl --context k3d-filegrid -n filegrid get svc` → only `gateway` is a LoadBalancer (Compose mode: `docker compose ps`). `curl -k https://localhost/api/v1/files` → `401`. `git grep -i password -- ':!*.md'` → nothing secret.
 2. **Meters stream in (NORMAL).** *Demo & Chaos* → simulator is in **Normal · 5/s**. The ledger card counts stored readings, and *Observability* shows METER_READINGS throughput and latency.
 3. **Zero duplication.** Click **Send duplicate batch (50)** → `ZERO DUPLICATION`: 50 recognised, **0 newly stored**, *duplicate rows persisted = 0*.
 4. **Upload all categories.** *Files* → test buttons: **Fault 4 MB**, **PII doc 2 MB**, **Drone 512 MB**. Each lands on the storage its policy dictates; the doc shows the 🔒 *encrypted* badge.
@@ -221,10 +234,10 @@ Open the UI (`https://localhost`) and Grafana (`/grafana/`) side by side. Each s
 7. **Integrity proof.** Open a file → **Verify integrity**. The proof panel shows the upload-time SHA-256, the recomputed SHA-256 and `match`.
 8. **Tamper detection.** *Demo & Chaos → Tamper test*: pick a file → **1 · Flip a byte in storage** → **2 · Verify** shows `INTEGRITY FAILURE` with expected/actual hashes (for encrypted files: the failed AES-GCM segment and its byte range). A critical alert appears in the banner, and **3 · Try to download** is refused. For full credibility, tamper outside FileGrid: `./scripts/tamper-in-storage.sh FTP <storageKey>`.
 9. **Policy change, no code.** *Policies* → set DRONE_VIDEOS primary to **S3** → *Apply policy*. The next upload goes to S3, and *Change history* shows the versioned change.
-10. **Storage outage & failover.** *Demo & Chaos* → toggle **Outage** on S3 (or really: `docker compose stop minio`). The header turns red and a `STORAGE_DOWN` alert fires. New fault/doc uploads land on their fallback, marked *failover*. Meters (on DB) never stop, and files already on FTP/DB still download. Turn it back on; the alert resolves.
+10. **Storage outage & failover.** *Demo & Chaos* → toggle **Outage** on S3 (or really: `kubectl --context k3d-filegrid -n filegrid scale statefulset/minio --replicas=0`, and `--replicas=1` to bring it back; Compose mode: `docker compose stop minio`). The header turns red and a `STORAGE_DOWN` alert fires. New fault/doc uploads land on their fallback, marked *failover*. Meters (on DB) never stop, and files already on FTP/DB still download. Turn it back on; the alert resolves.
 11. **Storm 10x.** Switch meters to **Storm 10× · 50/s** (optionally fault records to **Storm**). In *Observability → Bulkheads*, only the stormed executor fills. FAULT_RECORDS p95 stays flat, and no meter errors fire.
 12. **Trace one operation.** Click any file → *timeline* (or paste an `X-Trace-Id` in *Trace explorer*): RECEIVED → QUEUED → POLICY_RESOLVED → ENCRYPTING → STORAGE_WRITE (→ FAILOVER) → METADATA_COMMITTED, with the replica that served it.
-13. **Scale out.** `./start.sh --scale 3`. The *served by* label in the header changes between polls, and Grafana *Requests/s per API instance* shows three lines.
+13. **Scale out.** Start a storm (step 11) and watch `./start.sh --status`: the autoscaler adds API pods (about 30 s per step of two, up to 6). Or force it with `./start.sh --scale 3`. The *served by* label in the header changes between polls, and Grafana *Requests/s per API instance* shows one line per pod. After the storm the API shrinks back one pod at a time, once the load has been calm for 10 minutes.
 14. **Decisions from data.** *Demo & Chaos* → **Run benchmark**, then the *Business & Grid* tab:
     - §1 recommends a storage per category, with measured evidence, the reasoning, and *Apply in one click*;
     - §2 compares the normal day with the storm (load factor, p95 deltas, isolation verdict);
@@ -526,7 +539,7 @@ Configuration lives in `filegrid-api/src/main/resources/application.yml`:
 
 **Next steps for production:**
 
-- Kubernetes manifests with an HPA on bulkhead queue depth;
+- scaling the API on bulkhead queue depth (KEDA) instead of CPU/memory, now that it runs on Kubernetes with a CPU/memory HPA;
 - Loki for logs (the JSON format is ready);
 - a KMS/HSM for the master key, with rotation via `key_id`;
 - per-user RBAC (dispatcher / field / connections officer) via OIDC;
@@ -538,8 +551,8 @@ Configuration lives in `filegrid-api/src/main/resources/application.yml`:
 ## 14. Repository layout
 
 ```
-start.sh                       single-command startup (secrets, build, health wait)
-docker-compose.yml             full topology, internal networks
+start.sh                       single command: secrets, k3d cluster, images, whole stack on Kubernetes (+ HPA); --compose for Docker Compose
+docker-compose.yml             the same topology for Compose mode (internal networks)
 .env.example                   variable names only (no secrets)
 config/routing-policies.yml    seed routing policies
 gateway/                       nginx TLS gateway (cert bootstrap, LB, streaming)
@@ -557,5 +570,6 @@ filegrid-api/                  Spring Boot service
 filegrid-ui/                   React dashboard (5 tabs)
 simulator/                     smart meter + fault device simulator
 observability/                 Prometheus config + alert rules, Grafana provisioning + dashboard
-scripts/                       smoke-test.sh, security-test.sh, speed-test.sh, validate-spec.sh, tamper-in-storage.sh
+scripts/                       smoke-test.sh, security-test.sh, speed-test.sh, validate-spec.sh (any runtime),
+                               k8s-test.sh (Kubernetes behaviour), lib-runtime.sh (finds the running stack), tamper-in-storage.sh
 ```

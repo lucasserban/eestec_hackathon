@@ -13,6 +13,7 @@
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib-runtime.sh
 [[ -f .env ]] || { echo "Run ./start.sh first (.env missing)"; exit 1; }
 set -a; source .env; set +a
 
@@ -78,8 +79,8 @@ seq 1 "$METER_COUNT" | xargs -P "$CONCURRENCY" -I{} bash -c '
   # shellcheck disable=SC2086
   curl -sS $TLS_STR -o /dev/null -w "%{http_code} %{time_total}\n" \
     -H "X-API-Key: $FILEGRID_API_KEY" -H "Content-Type: application/json" \
-    -d "$payload" "$BASE/api/v1/meter-readings" >> "$TMP/meter_latencies.txt"
-' _ {}
+    -d "$payload" "$BASE/api/v1/meter-readings"
+' _ {} > "$TMP/meter_latencies.txt"   # one redirect: parallel ">>" appends lose lines under Git Bash
 t_burst_end="$(now_ms)"
 burst_wall_ms=$(( t_burst_end - t_burst_start ))
 [[ "$burst_wall_ms" -le 0 ]] && burst_wall_ms=1
@@ -128,8 +129,8 @@ seq 1 "$DUP_COUNT" | xargs -P "$CONCURRENCY" -I{} bash -c '
   # shellcheck disable=SC2086
   curl -sS $TLS_STR -o /dev/null -w "%{http_code} %{time_total}\n" \
     -H "X-API-Key: $FILEGRID_API_KEY" -H "Content-Type: application/json" \
-    -d "$payload" "$BASE/api/v1/meter-readings" >> "$TMP/dup_latencies.txt"
-' _ {}
+    -d "$payload" "$BASE/api/v1/meter-readings"
+' _ {} > "$TMP/dup_latencies.txt"   # one redirect: parallel ">>" appends lose lines under Git Bash
 t_dup_end="$(now_ms)"
 dup_wall_ms=$(( t_dup_end - t_dup_start ))
 [[ "$dup_wall_ms" -le 0 ]] && dup_wall_ms=1
