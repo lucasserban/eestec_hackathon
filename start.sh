@@ -25,9 +25,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Git Bash on Windows rewrites arguments that look like POSIX paths; docker and
-# kubectl arguments here are container paths, so keep them untouched.
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+# Note for Git Bash on Windows: it rewrites arguments that look like POSIX paths.
+# That must stay ON for the native curl.exe/k3d.exe/kubectl.exe (they need /c/...
+# turned into C:\...), and is switched off only for the one command that passes a
+# path INSIDE a container (see ensure_tls).
 
 MODE=k8s
 SCALE=""
@@ -350,7 +351,7 @@ ensure_tls() {
   fi
   c_info "Generating the local CA and TLS certificate..."
   local out ca crt key name b64
-  out="$(docker run --rm -e "TLS_CN=${PUBLIC_HOSTNAME:-localhost}" --entrypoint sh filegrid/gateway:local -c \
+  out="$(MSYS_NO_PATHCONV=1 docker run --rm -e "TLS_CN=${PUBLIC_HOSTNAME:-localhost}" --entrypoint sh filegrid/gateway:local -c \
     '/docker-entrypoint.d/15-filegrid-certs.sh >&2 && cd /etc/nginx/certs && for f in ca.crt server.crt server.key; do printf "%s " "$f"; base64 -w0 "$f"; echo; done')"
   while read -r name b64; do
     case "$name" in
