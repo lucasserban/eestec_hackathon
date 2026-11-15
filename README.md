@@ -41,7 +41,7 @@ git clone <repo> && cd eestec_hackathon
 1. create `.env` from `.env.example`, filling **every secret with a fresh random value generated on your machine** (passwords, 256-bit AES master key, JWT key, device API key). `.env` is git-ignored — no secret ever lives in the repository;
 2. create a one-node [k3d](https://k3d.io) cluster, build the five images and load them into it;
 3. deploy the whole stack (API, gateway, UI, PostgreSQL ×2, MinIO, FTP, Prometheus, Grafana, simulator, Discord notifier) and wait until it is ready;
-4. export the local CA as `./filegrid-ca.crt` and print the URLs and the generated admin credentials.
+4. export the local CA as `./filegrid-ca.crt` and print the URLs and the generated logins: `admin`, plus two default accounts, **`denis`** (role FIELD, mobile upload) and **`lucas`** (role DISPATCH). Their random passwords are in `.env` (`DENIS_PASSWORD`, `LUCAS_PASSWORD`), never in the repository. The API creates them at startup only if they do not exist, so a password changed in the *Users* tab survives restarts.
 
 | What | Where |
 |---|---|

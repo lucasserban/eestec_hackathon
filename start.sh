@@ -80,6 +80,7 @@ secret_for() {
     FILEGRID_MASTER_KEY) rand_b64 32 ;;      # AES-256 key-encryption key
     FILEGRID_JWT_SECRET) rand_b64 48 ;;      # HMAC-SHA256 signing key
     FILEGRID_API_KEY)    echo "fg_$(rand_alnum 40)" ;;
+    DENIS_PASSWORD|LUCAS_PASSWORD) rand_alnum 16 ;;   # typed by hand in demos: shorter than the machine secrets
     *)                   rand_alnum 32 ;;
   esac
 }
@@ -190,7 +191,9 @@ print_summary() {
   cat <<EOF
 
   Web UI ............ $1
-  Login ............. ${FILEGRID_ADMIN_USER}  /  ${FILEGRID_ADMIN_PASSWORD}
+  Login (admin) ..... ${FILEGRID_ADMIN_USER}  /  ${FILEGRID_ADMIN_PASSWORD}
+  Field user ........ denis  /  ${DENIS_PASSWORD}      (role FIELD: mobile upload)
+  Dispatch user ..... lucas  /  ${LUCAS_PASSWORD}      (role DISPATCH)
   Grafana ........... $1/grafana/   (admin / ${GRAFANA_ADMIN_PASSWORD})
   API health ........ $1/api/v1/health
 
@@ -904,6 +907,12 @@ spec:
               valueFrom: { secretKeyRef: { name: filegrid-env, key: FILEGRID_JWT_SECRET } }
             - name: API_KEY
               valueFrom: { secretKeyRef: { name: filegrid-env, key: FILEGRID_API_KEY } }
+            - name: DENIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: filegrid-env, key: DENIS_PASSWORD } }
+            - name: LUCAS_PASSWORD
+              valueFrom: { secretKeyRef: { name: filegrid-env, key: LUCAS_PASSWORD } }
+            # Default accounts, created only if missing (start.sh generates the passwords).
+            - { name: DEFAULT_USERS, value: "denis:FIELD:$(DENIS_PASSWORD),lucas:DISPATCH:$(LUCAS_PASSWORD)" }
             - name: MASTER_KEY
               valueFrom: { secretKeyRef: { name: filegrid-env, key: FILEGRID_MASTER_KEY } }
             - name: ALERT_WEBHOOK_URL

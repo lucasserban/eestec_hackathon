@@ -75,6 +75,8 @@ services:
       ADMIN_PASSWORD: ${FILEGRID_ADMIN_PASSWORD:?Run ./start.sh first}
       JWT_SECRET: ${FILEGRID_JWT_SECRET:?Run ./start.sh first}
       API_KEY: ${FILEGRID_API_KEY:?Run ./start.sh first}
+      # Default accounts (created only if missing). Empty passwords are skipped.
+      DEFAULT_USERS: "denis:FIELD:${DENIS_PASSWORD:-},lucas:DISPATCH:${LUCAS_PASSWORD:-}"
       MASTER_KEY: ${FILEGRID_MASTER_KEY:?Run ./start.sh first}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_NOTIFIER_URL: http://discord-notifier:8095/alerts
