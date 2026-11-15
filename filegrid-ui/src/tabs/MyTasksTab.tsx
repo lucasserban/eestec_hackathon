@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, currentUser, errorMessage } from '../api'
 import type { Alert, MyTask } from '../types'
 import { ago, dateTime } from '../format'
-import { Badge, Button, Empty, ErrorNote, Segmented, cx } from '../components/ui'
+import { Badge, Button, Empty, ErrorNote, PageHeader, Segmented, cx } from '../components/ui'
 import { Icon } from '../components/icons'
 
 type Filter = 'open' | 'done' | 'all'
@@ -24,32 +24,27 @@ export function MyTasksTab({ tasks, onChanged }: { tasks?: MyTask[]; onChanged: 
   const open = openTaskCount(tasks)
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-semibold text-ink">My Tasks</h1>
-            <Badge tone={open > 0 ? 'warn' : 'good'} icon="clipboard">{open} open</Badge>
-          </div>
-          <p className="mt-0.5 text-xs text-ink-3">
-            Incident tickets dispatch assigned to <strong className="text-ink-2">{currentUser()}</strong> or to your intervention group. Updates appear live.
-          </p>
-        </div>
-        <Segmented<Filter>
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'open', label: `Open (${open})` },
-            { value: 'done', label: `Done (${(tasks ?? []).length - open})` },
-            { value: 'all', label: `All (${(tasks ?? []).length})` },
-          ]}
-        />
-      </div>
-
+    <div className="space-y-8">
+      <PageHeader
+        title="My Tasks"
+        badge={<Badge tone={open > 0 ? 'warn' : 'good'} icon="clipboard">{open === 0 ? 'All done' : `${open} to do`}</Badge>}
+        subtitle={<>Jobs that dispatch gave to <strong className="text-ink-2">{currentUser()}</strong> or to your team. New ones appear here by themselves.</>}
+        actions={
+          <Segmented<Filter>
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'open', label: `To do (${open})` },
+              { value: 'done', label: `Done (${(tasks ?? []).length - open})` },
+              { value: 'all', label: `All (${(tasks ?? []).length})` },
+            ]}
+          />
+        }
+      />
       {list.length === 0 ? (
-        <Empty>{filter === 'open' ? 'No open tasks — nothing is assigned to you right now.' : 'No tasks to show.'}</Empty>
+        <Empty icon="checkCircle">{filter === 'open' ? 'Nothing to do right now. You will see a new task here the moment dispatch assigns one.' : 'No tasks to show.'}</Empty>
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-5">
           {list.map((t) => <TaskCard key={t.alert.id} task={t} onChanged={onChanged} />)}
         </div>
       )}
@@ -80,7 +75,8 @@ function TaskCard({ task, onChanged }: { task: MyTask; onChanged: () => void }) 
   }
 
   return (
-    <article className={cx('rounded-xl border p-4 md:p-5', resolved ? 'border-line bg-card/80' : a.severity === 'CRITICAL' ? 'border-crit/60 bg-crit/8' : 'border-warn/45 bg-warn/6')}>
+    <article className={cx('relative overflow-hidden rounded-3xl p-5 pl-7 md:p-6 md:pl-8', resolved ? 'bg-white/[0.03]' : 'bg-white/[0.05]')}>
+      <span className={cx('absolute inset-y-0 left-0 w-1.5', resolved ? 'bg-good/60' : a.severity === 'CRITICAL' ? 'bg-crit' : 'bg-warn')} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md border border-edge bg-page px-2 py-0.5 font-mono text-xs font-semibold text-ink">#TKT-{String(a.id).padStart(4, '0')}</span>
         <Badge tone={resolved ? 'good' : a.severity === 'CRITICAL' ? 'crit' : 'warn'} icon={resolved ? 'checkCircle' : 'alert'}>{resolved ? 'RESOLVED' : a.severity}</Badge>
@@ -90,14 +86,14 @@ function TaskCard({ task, onChanged }: { task: MyTask; onChanged: () => void }) 
         <span className="ml-auto text-xs text-ink-3">assigned {ago(ticket?.assessedAt ?? a.lastSeen)} by {ticket?.assessedBy ?? 'dispatch'}</span>
       </div>
 
-      <h3 className="mt-2.5 text-sm font-semibold text-ink">{a.title}</h3>
-      <p className="mt-1 text-xs leading-relaxed text-ink-2">{a.message}</p>
+      <h3 className="mt-3 text-xl font-semibold leading-snug tracking-tight text-ink">{a.title}</h3>
+      <p className="mt-2 text-base leading-relaxed text-ink-2">{a.message}</p>
 
       {ticket && (
-        <div className="mt-3 space-y-2 rounded-lg border border-accent/35 bg-card-2/90 p-3 text-xs">
-          <div><span className="text-ink-3">Required action: </span><span className="font-medium text-ink">{ticket.actionRequired}</span></div>
-          <div><span className="text-ink-3">Assessment: </span><span className="text-ink-2">{ticket.assessmentCategory}</span></div>
-          {ticket.notes && <div className="rounded border border-line bg-page px-3 py-2 text-ink-2"><span className="font-semibold text-ink">Dispatch notes: </span>{ticket.notes}</div>}
+        <div className="mt-4 space-y-2.5 rounded-2xl bg-accent/10 p-4 text-sm">
+          <div><span className="text-ink-3">What to do: </span><span className="font-medium text-ink">{ticket.actionRequired}</span></div>
+          <div><span className="text-ink-3">Why: </span><span className="text-ink-2">{ticket.assessmentCategory}</span></div>
+          {ticket.notes && <div className="rounded border border-line bg-page px-3 py-2 text-ink-2"><span className="font-semibold text-ink">Notes from dispatch: </span>{ticket.notes}</div>}
           {ticket.checklist?.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {ticket.checklist.map((c) => <span key={c} className="inline-flex items-center gap-1 text-[11px] text-ink-3"><Icon name="check" size={12} className="text-[#7fe07f]" />{c}</span>)}
@@ -113,8 +109,8 @@ function TaskCard({ task, onChanged }: { task: MyTask; onChanged: () => void }) 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3">
         <span>{resolved ? `Resolved ${dateTime(a.resolvedAt!)}` : `First seen ${dateTime(a.firstSeen)}`}</span>
         {!resolved && (accepted
-          ? <Badge tone="good" icon="checkCircle">You accepted this task {ago(accepted[1])}</Badge>
-          : <Button variant="primary" icon="check" busy={busy} className="h-7 px-3 text-xs" onClick={accept}>Accept task</Button>)}
+          ? <Badge tone="good" icon="checkCircle">You took this task {ago(accepted[1])}</Badge>
+          : <Button variant="primary" size="lg" icon="check" busy={busy} onClick={accept}>I will take it</Button>)}
       </div>
     </article>
   )

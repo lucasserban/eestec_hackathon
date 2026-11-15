@@ -72,6 +72,18 @@ HTTPS_PORT=8443 ./start.sh       # alternative ports on first run
 * After a reboot or a Docker restart just run `./start.sh` again: it restarts the stopped cluster, keeps all data (about a minute) and rebuilds nothing that has not changed. `./start.sh --down` is the only command that deletes data.
 * Locally the gateway sees the cluster load balancer's address instead of the real client IP (a Docker Desktop/k3d limitation), so audit logs and login throttling cannot tell clients apart there.
 
+### The interface
+
+Made to be easy for people who are not technical. Each role only sees what it needs:
+
+| Role | Menu |
+|---|---|
+| Field crew (`denis`) | **Send a file** (a guided, big-button flow: what, where, how serious, choose the file) and **My Tasks** |
+| Dispatcher (`lucas`) | **Files**, **My Tasks**, **Incidents** (alerts and dispatch tickets), **Grid insights** |
+| Administrator (`admin`) | everything above, plus **Observability**, **Policies**, **Demo Tools**, **Users & Roles** |
+
+Technical detail (pieces, hashes, storage names) stays behind a *Details* toggle. Incidents open in a side panel; files open in a drawer with the integrity proof, timeline and audit trail. On a phone the menu is the round button at the top right, and dispatchers get a floating *Trigger Alert* button. The API enforces the same permissions, whatever the menu shows.
+
 ### Tests
 
 | Script | What it proves | Runs against |

@@ -5,7 +5,7 @@ import { usePoll } from '../hooks'
 import type { Alert, AlertTicket, AssigneeGroup, AssigneeUser, AssigneesResponse, Overview } from '../types'
 import { REGIONS } from '../types'
 import { ago, dateTime, num } from '../format'
-import { Badge, Button, Card, Empty, ErrorNote, Field, Modal, Segmented, Stat, cx, inputClass } from '../components/ui'
+import { Avatar, Badge, Button, Drawer, Empty, ErrorNote, Field, KV, Modal, PageHeader, Segmented, Stat, cx, inputClass } from '../components/ui'
 import { Icon } from '../components/icons'
 
 type ViewFilter = 'active' | 'assigned' | 'resolved' | 'all'
@@ -128,6 +128,39 @@ function defaultActionForRule(rule: string): string {
   return ACTION_DIRECTIVES[0]
 }
 
+/** Plain-language names for the technical alert rules. */
+const RULE_LABEL: Record<string, string> = {
+  GRID_VOLTAGE: 'Voltage out of range',
+  GRID_OVERCURRENT: 'Overcurrent',
+  GRID_TAMPER: 'Possible meter tampering',
+  GRID_CONSUMPTION_SPIKE: 'Unusual consumption',
+  GRID_READINGS_LOW: 'Fewer readings than usual',
+  GRID_READINGS_HIGH: 'More readings than usual',
+  GRID_FAULT_CLUSTER: 'Cluster of faults',
+  FAULT_LATENCY: 'Fault records are slow',
+  METER_ERRORS: 'Meter data errors',
+  METER_DUPLICATES: 'Duplicate meter data',
+  METER_INGEST_STOPPED: 'Meter data stopped',
+  STORAGE_DOWN: 'Storage unavailable',
+  FAILOVER: 'Using backup storage',
+  MANUAL_DISPATCH: 'Raised by dispatch',
+}
+const ruleLabel = (rule: string) => RULE_LABEL[rule] ?? rule.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
+const severityWord = (s: Alert['severity']) => (s === 'CRITICAL' ? 'Critical' : s === 'WARNING' ? 'Warning' : 'Info')
+const priorityTone = (p?: Priority) => (p === 'P1' ? 'crit' : p === 'P2' ? 'warn' : p === 'P3' ? 'accent' : 'neutral')
+
+type IncidentState = { label: string; tone: 'good' | 'crit' | 'warn' | 'accent'; icon: 'checkCircle' | 'alert' | 'clock' | 'users' }
+function incidentState(a: Alert): IncidentState {
+  const t = extractTicket(a)
+  const assigned = Boolean(t && (t.assignedUsers.length > 0 || t.assignedGroups.length > 0))
+  if (a.resolvedAt) return { label: 'Solved', tone: 'good', icon: 'checkCircle' }
+  if (assigned) return { label: 'Being handled', tone: 'accent', icon: 'users' }
+  if (a.acknowledgedAt) return { label: 'Seen, not assigned', tone: 'warn', icon: 'clock' }
+  return { label: 'Needs attention', tone: 'crit', icon: 'alert' }
+}
+
+const RAIL: Record<string, string> = { CRITICAL: 'bg-crit', WARNING: 'bg-warn', INFO: 'bg-accent' }
+
 export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Overview; version?: number; onChanged?: () => void }) {
   const [view, setView] = useState<ViewFilter>('active')
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('ALL')
@@ -135,6 +168,7 @@ export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Ove
   const [assigneeFilter, setAssigneeFilter] = useState<string>('ALL')
   const [search, setSearch] = useState('')
   const [manualOpen, setManualOpen] = useState(false)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [modalTarget, setModalTarget] = useState<{ alert: Alert; defaultResolve: boolean } | null>(null)
 
   // Always fetch up to 200 alerts (active + resolved) so we can filter and show stats accurately
@@ -224,6 +258,7 @@ export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Ove
           a.title,
           a.message,
           a.rule,
+          ruleLabel(a.rule),
           reg ?? '',
           ...(t?.assignedUsers ?? []),
           ...(t?.assignedGroups ?? []),
@@ -238,216 +273,162 @@ export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Ove
     })
   }, [allAlerts, view, severityFilter, regionFilter, assigneeFilter, search])
 
+  const selected = selectedId == null ? null : allAlerts.find((a) => a.id === selectedId) ?? null
+
+  const ack = async (a: Alert) => {
+    await api(`/api/v1/alerts/${a.id}/ack`, { method: 'POST' })
+    refreshAll()
+  }
+
   return (
-    <div className="space-y-6 md:space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-base font-semibold text-ink">Business Alerts & Dispatch Ticketing</h1>
-            <Badge tone="accent" icon="shieldAlert">DISPATCH CONSOLE</Badge>
-          </div>
-          <p className="mt-0.5 text-xs text-ink-3">
-            Assess grid & platform incidents, assign tasks to field users or intervention groups, and track ticket resolution.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" icon="refresh" onClick={refreshAll}>
-            Refresh
-          </Button>
-          <Button variant="primary" icon="alert" onClick={() => setManualOpen(true)}>
-            + Trigger Manual Alert
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-9">
+      <PageHeader
+        title="Incidents"
+        subtitle="Things that need attention. Open one, decide who should handle it, and follow it until it is solved."
+        actions={
+          <>
+            <Button variant="ghost" icon="refresh" onClick={refreshAll}>Refresh</Button>
+            <Button variant="primary" icon="plus" onClick={() => setManualOpen(true)}>Raise an alert</Button>
+          </>
+        }
+      />
 
       <ManualAlertModal open={manualOpen} onClose={() => setManualOpen(false)} onCreated={refreshAll} />
 
       {alertsPoll.error && <ErrorNote>{alertsPoll.error}</ErrorNote>}
 
-      {/* KPI Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat
-          label="Open Active Alerts"
-          value={num(stats.activeCount)}
-          tone={stats.activeCount > 0 ? 'warn' : 'good'}
-          hint={`${stats.unassignedCount} unassigned · ${stats.assignedCount} assigned`}
-        />
-        <Stat
-          label="Critical Severity (P1)"
-          value={num(stats.criticalCount)}
-          tone={stats.criticalCount > 0 ? 'crit' : 'good'}
-          hint={stats.criticalCount > 0 ? 'Immediate dispatch required' : 'No P1 critical incidents'}
-        />
-        <Stat
-          label="Assigned / In Progress"
-          value={num(stats.assignedCount)}
-          tone={stats.assignedCount > 0 ? 'warn' : undefined}
-          hint="Active tasks with crews/users"
-        />
-        <Stat
-          label="Resolved Tickets"
-          value={num(stats.resolvedCount)}
-          tone="good"
-          hint="Assessed, assigned & closed"
-        />
+      <div className="fg-rise grid grid-cols-2 gap-x-8 gap-y-6 border-y border-white/[0.07] py-7 md:grid-cols-4">
+        <Stat label="Need attention" value={num(stats.activeCount)} tone={stats.activeCount > 0 ? 'warn' : 'good'}
+              hint={stats.activeCount === 0 ? 'Nothing open' : `${stats.unassignedCount} with nobody assigned`} />
+        <Stat label="Critical" value={num(stats.criticalCount)} tone={stats.criticalCount > 0 ? 'crit' : 'good'}
+              hint={stats.criticalCount > 0 ? 'Send someone now' : 'No critical incidents'} />
+        <Stat label="Being handled" value={num(stats.assignedCount)} tone={stats.assignedCount > 0 ? 'warn' : undefined} hint="A team or person is on it" />
+        <Stat label="Solved" value={num(stats.resolvedCount)} tone="good" hint="Assessed and closed" />
       </div>
 
-      {/* Team & User Assignment Roster Bar */}
-      <Card
-        title="Intervention Groups & Operator Workload"
-        subtitle="Click any group or user badge to filter tickets assigned to them"
-        actions={
-          assigneeFilter !== 'ALL' && (
-            <Button variant="ghost" className="h-6 px-2 text-xs" onClick={() => setAssigneeFilter('ALL')}>
-              Clear assignee filter ({assigneeFilter}) ×
-            </Button>
-          )
-        }
-      >
-        <div className="space-y-3">
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented<ViewFilter>
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'active', label: `To do (${stats.activeCount})` },
+              { value: 'assigned', label: `Being handled (${stats.assignedCount})` },
+              { value: 'resolved', label: `Solved (${stats.resolvedCount})` },
+              { value: 'all', label: `All (${allAlerts.length})` },
+            ]}
+          />
+          <Segmented<SeverityFilter>
+            size="sm"
+            value={severityFilter}
+            onChange={setSeverityFilter}
+            options={[
+              { value: 'ALL', label: 'Any severity' },
+              { value: 'CRITICAL', label: 'Critical' },
+              { value: 'WARNING', label: 'Warning' },
+              { value: 'INFO', label: 'Info' },
+            ]}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[14rem] flex-1 sm:max-w-md">
+            <Icon name="search" size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-3" />
+            <input
+              className={cx(inputClass, 'rounded-full pl-10')}
+              placeholder="Search by title, place, number or person"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <select className={cx(inputClass, 'w-auto rounded-full px-4')} value={regionFilter} onChange={(e) => setRegionFilter(e.target.value)} aria-label="Filter by region">
+            <option value="ALL">Any region</option>
+            {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            <option value="PLATFORM">System-wide</option>
+          </select>
+          <select className={cx(inputClass, 'w-auto max-w-[16rem] rounded-full px-4')} value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)} aria-label="Filter by team or person">
+            <option value="ALL">Any team or person</option>
+            <optgroup label="Teams">{groups.map((g) => <option key={g.id} value={g.name}>{g.name}</option>)}</optgroup>
+            <optgroup label="People">{users.map((u) => <option key={u.username} value={u.username}>{u.username}</option>)}</optgroup>
+          </select>
+        </div>
+      </section>
+
+      {filtered.length === 0 ? (
+        <Empty icon="checkCircle">
+          {view === 'active' ? 'Nothing needs attention right now. Everything the system watches is within its limits.' : 'No incidents match these filters.'}
+        </Empty>
+      ) : (
+        <ul className="-mt-3">
+          {filtered.map((a) => <IncidentRow key={a.id} alert={a} onOpen={() => setSelectedId(a.id)} />)}
+        </ul>
+      )}
+
+      <details className="group text-sm text-ink-3">
+        <summary className="cursor-pointer list-none px-1 py-2 hover:text-ink-2">
+          <span className="inline-flex items-center gap-2"><Icon name="chevronRight" size={14} className="transition-transform group-open:rotate-90" /> Who is busy right now?</span>
+        </summary>
+        <div className="space-y-5 pt-3">
           <div>
-            <div className="mb-1.5 text-[11px] uppercase tracking-wide text-ink-3">User Groups / Intervention Teams</div>
+            <div className="mb-2 text-xs font-medium text-ink-3">Teams</div>
             <div className="flex flex-wrap gap-2">
               {groups.map((g) => {
                 const counts = workload.groupCounts[g.name] ?? { active: 0, resolved: 0 }
-                const selected = assigneeFilter === g.name
+                const on = assigneeFilter === g.name
                 return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => setAssigneeFilter(selected ? 'ALL' : g.name)}
-                    title={g.description}
-                    className={cx(
-                      'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
-                      selected
-                        ? 'border-accent bg-accent/15 text-ink'
-                        : counts.active > 0
-                        ? 'border-warn/50 bg-warn/8 text-ink hover:border-warn'
-                        : 'border-line bg-card-2 text-ink-2 hover:border-edge hover:text-ink'
-                    )}
-                  >
-                    <Icon name="users" size={14} className={selected || counts.active > 0 ? 'text-accent' : 'text-ink-3'} />
-                    <span className="font-medium">{g.name}</span>
-                    <span className="rounded bg-page px-1.5 py-0.5 font-mono text-[10px] text-ink-3">
-                      {g.region}
-                    </span>
-                    {(counts.active > 0 || counts.resolved > 0) && (
-                      <span className="inline-flex items-center gap-1 text-[10px]">
-                        {counts.active > 0 && <Badge tone="warn">{counts.active} open</Badge>}
-                        {counts.resolved > 0 && <Badge tone="good">{counts.resolved} done</Badge>}
-                      </span>
-                    )}
+                  <button key={g.id} type="button" title={g.description} onClick={() => setAssigneeFilter(on ? 'ALL' : g.name)}
+                          className={cx('inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm transition-colors',
+                            on ? 'bg-accent/20 text-ink ring-1 ring-accent' : counts.active > 0 ? 'bg-warn/12 text-ink' : 'bg-white/[0.05] text-ink-2 hover:text-ink')}>
+                    <Icon name="users" size={14} />
+                    {g.name}
+                    {counts.active > 0 && <span className="rounded-full bg-warn/25 px-1.5 text-[11px] font-semibold text-warn">{counts.active}</span>}
                   </button>
                 )
               })}
             </div>
           </div>
-
-          <div className="border-t border-line pt-2.5">
-            <div className="mb-1.5 text-[11px] uppercase tracking-wide text-ink-3">Individual Users / Field Operators</div>
-            <div className="flex flex-wrap gap-1.5">
+          <div>
+            <div className="mb-2 text-xs font-medium text-ink-3">People</div>
+            <div className="flex flex-wrap gap-2">
               {users.map((u) => {
                 const counts = workload.userCounts[u.username] ?? { active: 0, resolved: 0 }
-                const selected = assigneeFilter === u.username
+                const on = assigneeFilter === u.username
                 return (
-                  <button
-                    key={u.username}
-                    type="button"
-                    onClick={() => setAssigneeFilter(selected ? 'ALL' : u.username)}
-                    title={`${u.specialty} (${u.role} · ${u.region})`}
-                    className={cx(
-                      'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors',
-                      selected
-                        ? 'border-accent bg-accent/15 text-ink'
-                        : counts.active > 0
-                        ? 'border-warn/50 bg-warn/8 text-ink'
-                        : 'border-line bg-card-2 text-ink-2 hover:border-edge hover:text-ink'
-                    )}
-                  >
-                    <Icon name="user" size={12} className="text-ink-3" />
-                    <span className="font-mono text-[11px]">{u.username}</span>
-                    <span className="text-[10px] text-ink-3">({u.role})</span>
-                    {counts.active > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[10px] font-semibold text-warn">{counts.active}</span>}
-                    {counts.resolved > 0 && <span className="rounded-full bg-good/20 px-1.5 text-[10px] font-semibold text-[#7fe07f]">✓{counts.resolved}</span>}
+                  <button key={u.username} type="button" title={`${u.specialty} (${u.role} · ${u.region})`} onClick={() => setAssigneeFilter(on ? 'ALL' : u.username)}
+                          className={cx('inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3.5 text-sm transition-colors',
+                            on ? 'bg-accent/20 text-ink ring-1 ring-accent' : counts.active > 0 ? 'bg-warn/12 text-ink' : 'bg-white/[0.05] text-ink-2 hover:text-ink')}>
+                    <Avatar name={u.username} size={24} />
+                    {u.username}
+                    {counts.active > 0 && <span className="rounded-full bg-warn/25 px-1.5 text-[11px] font-semibold text-warn">{counts.active}</span>}
                   </button>
                 )
               })}
             </div>
           </div>
         </div>
-      </Card>
+      </details>
 
-      {/* Filter & Search Toolbar */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3">
-        <Segmented<ViewFilter>
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'active', label: `Active Queue (${stats.activeCount})` },
-            { value: 'assigned', label: `In Progress (${stats.assignedCount})` },
-            { value: 'resolved', label: `Resolved (${stats.resolvedCount})` },
-            { value: 'all', label: `All (${allAlerts.length})` },
-          ]}
-        />
-        <Segmented<SeverityFilter>
-          size="sm"
-          value={severityFilter}
-          onChange={setSeverityFilter}
-          options={[
-            { value: 'ALL', label: 'All Severities' },
-            { value: 'CRITICAL', label: 'Critical' },
-            { value: 'WARNING', label: 'Warning' },
-            { value: 'INFO', label: 'Info' },
-          ]}
-        />
-        <select
-          className={cx(inputClass, 'w-auto min-w-[140px]')}
-          value={regionFilter}
-          onChange={(e) => setRegionFilter(e.target.value)}
-          aria-label="Filter by region"
-        >
-          <option value="ALL">All Regions & Scopes</option>
-          {REGIONS.map((r) => (
-            <option key={r} value={r}>
-              Region: {r}
-            </option>
-          ))}
-          <option value="PLATFORM">Platform / Global</option>
-        </select>
-        <div className="relative min-w-[220px] flex-1">
-          <input
-            className={inputClass}
-            placeholder="Search ticket #TKT, title, meter ID, rule, or assigned user/group…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+      <Drawer
+        open={selected !== null}
+        onClose={() => setSelectedId(null)}
+        title={selected?.title ?? ''}
+        subtitle={selected ? `#TKT-${String(selected.id).padStart(4, '0')} · ${ruleLabel(selected.rule)}` : undefined}
+        width="max-w-2xl"
+      >
+        {selected && (
+          <IncidentDetail
+            alert={selected}
+            onAck={() => ack(selected)}
+            onOpenModal={(defaultResolve) => {
+              setModalTarget({ alert: selected, defaultResolve })
+              setSelectedId(null)
+            }}
+            onSelectAssignee={(name) => {
+              setAssigneeFilter((cur) => (cur === name ? 'ALL' : name))
+              setSelectedId(null)
+            }}
           />
-        </div>
-      </div>
-
-      {/* Ticket Cards List */}
-      {filtered.length === 0 ? (
-        <Empty>
-          {view === 'active'
-            ? 'No active alerts matching your filters — all business and grid guarantees are currently met.'
-            : 'No tickets match the current filter criteria.'}
-        </Empty>
-      ) : (
-        <div className="space-y-3.5">
-          {filtered.map((a) => (
-            <TicketCard
-              key={a.id}
-              alert={a}
-              onAck={async () => {
-                await api(`/api/v1/alerts/${a.id}/ack`, { method: 'POST' })
-                refreshAll()
-              }}
-              onOpenModal={(defaultResolve) => setModalTarget({ alert: a, defaultResolve })}
-              onSelectAssignee={(name) => setAssigneeFilter((cur) => (cur === name ? 'ALL' : name))}
-            />
-          ))}
-        </div>
-      )}
+        )}
+      </Drawer>
 
       {modalTarget && (
         <ResolveTicketModal
@@ -466,7 +447,46 @@ export function AlertsTab({ overview, version = 0, onChanged }: { overview?: Ove
   )
 }
 
-function TicketCard({
+/** One incident in the list: a coloured rail for severity, then what happened, where, and who has it. */
+function IncidentRow({ alert: a, onOpen }: { alert: Alert; onOpen: () => void }) {
+  const ticket = extractTicket(a)
+  const region = extractRegion(a)
+  const st = incidentState(a)
+  const people = [...(ticket?.assignedGroups ?? []), ...(ticket?.assignedUsers ?? [])]
+  return (
+    <li>
+      <button type="button" onClick={onOpen}
+              className="group relative flex w-full items-center gap-4 border-b border-white/[0.06] py-5 pl-5 pr-2 text-left transition-colors hover:bg-white/[0.03]">
+        <span className={cx('absolute bottom-4 left-0 top-4 w-1 rounded-full', a.resolvedAt ? 'bg-good/60' : RAIL[a.severity])} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 className="min-w-0 truncate text-base font-medium">{a.title}</h3>
+            {a.occurrences > 1 && <span className="num text-xs text-ink-3">happened {a.occurrences} times</span>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-3">
+            <span>{ruleLabel(a.rule)}</span>
+            {region && <span className="inline-flex items-center gap-1"><Icon name="map" size={13} /> {region}</span>}
+            <span title={dateTime(a.firstSeen)}>{ago(a.lastSeen)}</span>
+          </div>
+        </div>
+        <div className="hidden items-center gap-4 md:flex">
+          {ticket?.priority && !a.resolvedAt && <Badge tone={priorityTone(ticket.priority)}>{ticket.priority}</Badge>}
+          {people.length > 0 && (
+            <span className="flex -space-x-2">
+              {people.slice(0, 3).map((p) => <span key={p} className="rounded-full ring-2 ring-page"><Avatar name={p} size={28} /></span>)}
+              {people.length > 3 && <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-[11px] ring-2 ring-page">+{people.length - 3}</span>}
+            </span>
+          )}
+        </div>
+        <Badge tone={st.tone} icon={st.icon}>{st.label}</Badge>
+        <Icon name="chevronRight" size={18} className="text-ink-3 transition-transform group-hover:translate-x-0.5" />
+      </button>
+    </li>
+  )
+}
+
+/** The full story of one incident, with the three things a dispatcher can do about it. */
+function IncidentDetail({
   alert: a,
   onAck,
   onOpenModal,
@@ -482,267 +502,95 @@ function TicketCard({
   const region = extractRegion(a)
   const isResolved = Boolean(a.resolvedAt)
   const isAssigned = Boolean(ticket && (ticket.assignedUsers.length > 0 || ticket.assignedGroups.length > 0))
-
-  // Extract technical telemetry entries (excluding ticket metadata keys)
+  const st = incidentState(a)
   const telemetryEntries = Object.entries(a.details ?? {}).filter(([k, v]) => !INTERNAL_DETAIL_KEYS.has(k) && v !== null && v !== undefined)
 
-  const priorityTone = (p?: Priority) => {
-    if (p === 'P1') return 'crit'
-    if (p === 'P2') return 'warn'
-    if (p === 'P3') return 'accent'
-    return 'neutral'
-  }
-
   return (
-    <article
-      className={cx(
-        'rounded-xl border p-4 transition-all md:p-5',
-        isResolved
-          ? 'border-line bg-card/80'
-          : a.severity === 'CRITICAL'
-          ? 'border-crit/60 bg-crit/8 shadow-sm'
-          : 'border-warn/45 bg-warn/6'
-      )}
-    >
-      {/* Top Badge Row */}
+    <div className="space-y-8">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-md border border-edge bg-page px-2 py-0.5 font-mono text-xs font-semibold text-ink">
-          #TKT-{String(a.id).padStart(4, '0')}
-        </span>
-
-        <Badge
-          tone={isResolved ? 'good' : a.severity === 'CRITICAL' ? 'crit' : a.severity === 'WARNING' ? 'warn' : 'accent'}
-          icon={isResolved ? 'checkCircle' : a.severity === 'CRITICAL' ? 'shieldAlert' : 'alert'}
-        >
-          {isResolved ? 'RESOLVED' : a.severity}
-        </Badge>
-
-        {!isResolved && (
-          <Badge
-            tone={isAssigned ? 'accent' : a.acknowledgedAt ? 'warn' : 'crit'}
-            icon={isAssigned ? 'users' : a.acknowledgedAt ? 'clock' : 'alert'}
-          >
-            {isAssigned ? 'ASSIGNED · IN PROGRESS' : a.acknowledgedAt ? 'ACKNOWLEDGED' : 'UNASSIGNED'}
-          </Badge>
-        )}
-
-        {ticket?.priority && (
-          <Badge tone={priorityTone(ticket.priority)}>
-            Priority {ticket.priority}
-          </Badge>
-        )}
-
-        {region && (
-          <Badge tone="neutral" icon="map">
-            {region}
-          </Badge>
-        )}
-
-        <span className="rounded border border-line bg-card-2 px-2 py-0.5 font-mono text-[11px] text-ink-3">
-          {a.rule}
-        </span>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2 text-xs text-ink-3">
-          {a.occurrences > 1 && (
-            <span className="rounded bg-card-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
-              ×{a.occurrences} occurrences
-            </span>
-          )}
-          <span title={`First seen: ${dateTime(a.firstSeen)} · Last seen: ${dateTime(a.lastSeen)}`}>
-            last seen {ago(a.lastSeen)}
-          </span>
-        </div>
+        <Badge tone={st.tone} icon={st.icon}>{st.label}</Badge>
+        <Badge tone={a.severity === 'CRITICAL' ? 'crit' : a.severity === 'WARNING' ? 'warn' : 'accent'}>{severityWord(a.severity)}</Badge>
+        {ticket?.priority && <Badge tone={priorityTone(ticket.priority)}>Priority {ticket.priority}</Badge>}
+        {region && <Badge tone="neutral" icon="map">{region}</Badge>}
+        {a.occurrences > 1 && <Badge tone="neutral">happened {a.occurrences} times</Badge>}
       </div>
 
-      {/* Title & Message */}
-      <div className="mt-2.5">
-        <h3 className="text-sm font-semibold text-ink">{a.title}</h3>
-        <p className="mt-1 text-xs leading-relaxed text-ink-2">{a.message}</p>
-      </div>
+      <p className="text-base leading-relaxed text-ink-2">{a.message}</p>
 
-      {/* Technical Telemetry / Context Pills */}
       {telemetryEntries.length > 0 && (
-        <div className="mt-3 rounded-lg border border-line/80 bg-page/70 px-3 py-2">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-3">
-            Incident Telemetry & Evidence
-          </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
-            {telemetryEntries.map(([k, v]) => (
-              <div key={k} className="inline-flex items-baseline gap-1.5">
-                <span className="text-ink-3">{k}:</span>
-                <span className="font-mono text-[11px] text-ink">
-                  {Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <section>
+          <h3 className="mb-3 text-sm font-semibold text-ink">What the system saw</h3>
+          <KV rows={telemetryEntries.map(([k, v]) => [k.replace(/([A-Z]|\d+)/g, ' $1').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()), typeof v === 'object' ? JSON.stringify(v) : String(v)])} />
+        </section>
       )}
 
-      {/* Task Assessment & Assignment Panel (when assessed/assigned or resolved) */}
       {ticket && (
-        <div className="mt-3 rounded-lg border border-accent/35 bg-card-2/90 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <Icon name="clipboard" size={14} className="text-accent" />
-              <span>Dispatch Assessment & Task Assignment</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-3">
-              <span>SLA: <strong className="text-ink">{ticket.sla}</strong></span>
-              <span>·</span>
-              <span>Assessed by <strong className="text-ink-2">{ticket.assessedBy}</strong> ({ago(ticket.assessedAt)})</span>
-              {ticket.resolvedBy && (
-                <>
-                  <span>·</span>
-                  <span className="text-[#7fe07f]">Resolved by <strong>{ticket.resolvedBy}</strong></span>
-                </>
-              )}
-            </div>
+        <section className="space-y-4 rounded-2xl bg-white/[0.04] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold"><Icon name="clipboard" size={16} className="text-accent-strong" /> The plan</h3>
+            <span className="text-xs text-ink-3">set by {ticket.assessedBy} · {ago(ticket.assessedAt)}</span>
           </div>
-
-          <div className="mt-2.5 grid gap-3 md:grid-cols-2">
-            {/* Assigned Groups & Users */}
-            <div className="space-y-2">
-              <div className="text-[11px] text-ink-3">Assigned Intervention Groups & Users</div>
-              <div className="flex flex-wrap gap-1.5">
+          {(ticket.assignedGroups.length > 0 || ticket.assignedUsers.length > 0) && (
+            <div>
+              <div className="mb-2 text-xs text-ink-3">Who is on it <span className="text-ink-3/70">(tap to see only their incidents)</span></div>
+              <div className="flex flex-wrap gap-2">
                 {ticket.assignedGroups.map((g) => (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => onSelectAssignee(g)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-accent/50 bg-accent/12 px-2 py-1 text-xs font-medium text-ink hover:bg-accent/20"
-                  >
-                    <Icon name="users" size={12} className="text-accent" />
-                    <span>{g}</span>
+                  <button key={g} type="button" onClick={() => onSelectAssignee(g)} className="inline-flex items-center gap-2 rounded-full bg-accent/15 px-3 py-1.5 text-sm text-accent-strong hover:bg-accent/25">
+                    <Icon name="users" size={14} /> {g}
                   </button>
                 ))}
                 {ticket.assignedUsers.map((u) => (
-                  <button
-                    key={u}
-                    type="button"
-                    onClick={() => onSelectAssignee(u)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-edge bg-page px-2 py-1 font-mono text-xs text-ink hover:border-accent/50"
-                  >
-                    <Icon name="user" size={12} className="text-ink-3" />
-                    <span>{u}</span>
+                  <button key={u} type="button" onClick={() => onSelectAssignee(u)} className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] py-1 pl-1 pr-3 text-sm hover:bg-white/[0.12]">
+                    <Avatar name={u} size={24} /> {u}
                   </button>
                 ))}
-                {ticket.assignedGroups.length === 0 && ticket.assignedUsers.length === 0 && (
-                  <span className="text-xs text-ink-3">No specific user or group assigned</span>
-                )}
               </div>
-            </div>
-
-            {/* Assignee acknowledgements */}
-            {ticket.acceptedBy && Object.keys(ticket.acceptedBy).length > 0 && (
-              <div className="md:col-span-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-ink-3">Accepted by:</span>
-                {Object.entries(ticket.acceptedBy).map(([u, at]) => (
-                  <Badge key={u} tone="good" icon="checkCircle">{u} · {ago(at)}</Badge>
-                ))}
-              </div>
-            )}
-
-            {/* Assessment Category & Action Directive */}
-            <div className="space-y-1 text-xs">
-              <div>
-                <span className="text-ink-3">Assessment: </span>
-                <span className="font-medium text-ink">{ticket.assessmentCategory}</span>
-              </div>
-              <div>
-                <span className="text-ink-3">Directive: </span>
-                <span className="text-ink-2">{ticket.actionRequired}</span>
-              </div>
-            </div>
-          </div>
-
-          {ticket.notes && (
-            <div className="mt-2.5 rounded border border-line bg-page px-3 py-2 text-xs text-ink-2">
-              <span className="font-semibold text-ink">Dispatch Notes: </span>
-              {ticket.notes}
             </div>
           )}
-
+          {ticket.acceptedBy && Object.keys(ticket.acceptedBy).length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-ink-3">Accepted by</span>
+              {Object.entries(ticket.acceptedBy).map(([u, at]) => <Badge key={u} tone="good" icon="checkCircle">{u} · {ago(at)}</Badge>)}
+            </div>
+          )}
+          <KV rows={[
+            ['What to do', ticket.actionRequired],
+            ['Why', ticket.assessmentCategory],
+            ['Deadline', ticket.sla],
+          ]} />
+          {ticket.notes && <p className="rounded-xl bg-black/20 p-3.5 text-sm leading-relaxed text-ink-2"><span className="font-semibold text-ink">Notes: </span>{ticket.notes}</p>}
           {ticket.checklist.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {ticket.checklist.map((item) => (
-                <span key={item} className="inline-flex items-center gap-1 text-[11px] text-ink-3">
-                  <Icon name="check" size={12} className="text-[#7fe07f]" />
-                  {item}
-                </span>
-              ))}
-            </div>
+            <ul className="space-y-1.5 text-sm text-ink-2">
+              {ticket.checklist.map((item) => <li key={item} className="flex items-start gap-2"><Icon name="check" size={15} className="mt-0.5 shrink-0 text-[#6fe0a3]" />{item}</li>)}
+            </ul>
           )}
-        </div>
+          {ticket.resolvedBy && <p className="text-sm text-[#6fe0a3]">Solved by {ticket.resolvedBy}{a.resolvedAt ? ` · ${dateTime(a.resolvedAt)}` : ''}</p>}
+        </section>
       )}
 
-      {/* Footer Metadata & Action Buttons */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <span>First seen: {dateTime(a.firstSeen)}</span>
-          {a.acknowledgedBy && (
-            <span>
-              Ack by <strong className="text-ink-2">{a.acknowledgedBy}</strong>
-              {a.acknowledgedAt ? ` (${ago(a.acknowledgedAt)})` : ''}
-            </span>
-          )}
-          {a.resolvedAt && (
-            <span className="text-[#7fe07f]">
-              Resolved at {dateTime(a.resolvedAt)}
-            </span>
-          )}
-        </div>
+      <p className="text-xs text-ink-3">
+        First seen {dateTime(a.firstSeen)}
+        {a.acknowledgedBy ? ` · seen by ${a.acknowledgedBy}${a.acknowledgedAt ? ` ${ago(a.acknowledgedAt)}` : ''}` : ''}
+      </p>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!isResolved ? (
-            <>
-              {!a.acknowledgedAt && (
-                <Button
-                  variant="ghost"
-                  className="h-7 px-2.5 text-xs"
-                  busy={ackBusy}
-                  onClick={async () => {
-                    setAckBusy(true)
-                    try {
-                      await onAck()
-                    } finally {
-                      setAckBusy(false)
-                    }
-                  }}
-                >
-                  Acknowledge
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                icon="users"
-                className="h-7 px-2.5 text-xs"
-                onClick={() => onOpenModal(false)}
-              >
-                {isAssigned ? 'Reassign / Update Task' : 'Assign Task (In Progress)'}
-              </Button>
-              <Button
-                variant="primary"
-                icon="checkCircle"
-                className="h-7 px-3 text-xs"
-                onClick={() => onOpenModal(true)}
-              >
-                Assess & Resolve Ticket
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="ghost"
-              icon="clipboard"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => onOpenModal(true)}
-            >
-              Edit Assessment / Assignees
+      <div className="sticky bottom-0 -mx-6 -mb-5 flex flex-wrap items-center gap-2.5 border-t border-white/[0.07] bg-[#0c1015]/95 px-6 py-4 backdrop-blur">
+        {!isResolved ? (
+          <>
+            <Button variant="primary" size="lg" icon="users" className="flex-1" onClick={() => onOpenModal(false)}>
+              {isAssigned ? 'Change the team' : 'Assign someone'}
             </Button>
-          )}
-        </div>
+            <Button size="lg" icon="checkCircle" className="flex-1" onClick={() => onOpenModal(true)}>Mark as solved</Button>
+            {!a.acknowledgedAt && (
+              <Button variant="ghost" size="lg" busy={ackBusy} onClick={async () => { setAckBusy(true); try { await onAck() } finally { setAckBusy(false) } }}>
+                I have seen it
+              </Button>
+            )}
+          </>
+        ) : (
+          <Button size="lg" icon="clipboard" className="w-full" onClick={() => onOpenModal(true)}>Edit the plan</Button>
+        )}
       </div>
-    </article>
+    </div>
   )
 }
 
@@ -862,7 +710,7 @@ function ResolveTicketModal({
       open={true}
       onClose={onClose}
       wide
-      title={`Dispatch Ticket #TKT-${String(a.id).padStart(4, '0')} — Assess, Assign & Resolve`}
+      title={`#TKT-${String(a.id).padStart(4, '0')} — who handles this?`}
     >
       <form onSubmit={submit} className="space-y-5">
         {/* Alert Banner */}
@@ -892,10 +740,10 @@ function ResolveTicketModal({
           >
             <div className="flex items-center gap-2 text-xs font-semibold">
               <Icon name="checkCircle" size={16} className={resolveNow ? 'text-accent' : 'text-ink-3'} />
-              <span>Assess, Assign & Resolve Ticket</span>
+              <span>Assign the team and mark it solved</span>
             </div>
             <p className="text-[11px] text-ink-3">
-              Assign the task to the selected user(s) or group(s), record the dispatch assessment, and mark the ticket as resolved.
+              Pick who goes, add a note, and close the incident.
             </p>
           </button>
 
@@ -911,16 +759,16 @@ function ResolveTicketModal({
           >
             <div className="flex items-center gap-2 text-xs font-semibold">
               <Icon name="users" size={16} className={!resolveNow ? 'text-accent' : 'text-ink-3'} />
-              <span>Assign Task & Keep In Progress</span>
+              <span>Assign the team and keep it open</span>
             </div>
             <p className="text-[11px] text-ink-3">
-              Assign the task to user(s) or group(s) and acknowledge the ticket while keeping it open in the active dispatch queue.
+              Pick who goes. The incident stays open until you solve it.
             </p>
           </button>
         </div>
 
         {/* Step 1: Task Assessment & Priority */}
-        <div className="space-y-3 rounded-xl border border-line bg-card-2/50 p-3.5">
+        <details className="group rounded-xl bg-white/[0.03] p-4"><summary className="cursor-pointer list-none text-sm text-ink-2"><span className="inline-flex items-center gap-2"><Icon name="chevronRight" size={14} className="transition-transform group-open:rotate-90" /> Urgency and deadline <span className="text-ink-3">(already filled in: {priority}, {sla})</span></span></summary><div className="mt-4"><div className="space-y-3 rounded-xl border border-line bg-card-2/50 p-3.5">
           <div className="text-xs font-semibold text-ink">1. Incident Assessment & SLA Priority</div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Ticket Priority">
@@ -958,19 +806,21 @@ function ResolveTicketModal({
           </div>
         </div>
 
+        </div></details>
+
         {/* Step 2: Assign to User Group(s) and/or Individual User(s) */}
         <div className="space-y-3.5 rounded-xl border border-line bg-card-2/50 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-ink">
-                2. Assign Task to User(s) or Group(s) of Users
+                1. Who should handle it?
               </div>
               <p className="text-[11px] text-ink-3">
-                Select one or more intervention groups and/or individual operators to execute this task.
+                Choose one or more teams or people. Not sure? Use the suggestion.
               </p>
             </div>
             <Button variant="secondary" icon="zap" className="h-7 px-2.5 text-xs" onClick={applyRecommendation}>
-              Auto-Select Recommended Team
+              Suggest a team
             </Button>
           </div>
 
@@ -1111,7 +961,7 @@ function ResolveTicketModal({
 
         {/* Step 3: Verification Checklist & Dispatch Resolution Notes */}
         <div className="space-y-3 rounded-xl border border-line bg-card-2/50 p-3.5">
-          <div className="text-xs font-semibold text-ink">3. Dispatch Verification Checklist & Resolution Notes</div>
+          <div className="text-xs font-semibold text-ink">2. Notes for the team</div>
 
           <div className="grid gap-2 sm:grid-cols-2">
             {CHECKLIST_ITEMS.map((item) => {
@@ -1182,7 +1032,7 @@ function ResolveTicketModal({
             </div>
           </div>
 
-          <Field label="Dispatch Assessment & Resolution Notes">
+          <Field label="Instructions for the team">
             <textarea
               className={cx(inputClass, 'min-h-[84px] py-2')}
               placeholder="Provide detailed instructions for the assigned user(s)/group(s) and document how the ticket is resolved…"
@@ -1209,7 +1059,7 @@ function ResolveTicketModal({
               busy={busy}
               disabled={totalAssignees === 0}
             >
-              {resolveNow ? 'Assign & Resolve Ticket' : 'Assign & Save In Progress'}
+              {resolveNow ? 'Assign and solve' : 'Assign'}
             </Button>
           </div>
         </div>

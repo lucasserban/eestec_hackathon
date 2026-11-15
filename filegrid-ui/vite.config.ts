@@ -8,7 +8,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': { target: process.env.FILEGRID_API ?? 'http://localhost:8080', changeOrigin: true },
+      // secure:false: the local gateway (FILEGRID_API=https://127.0.0.1) uses a self-signed certificate.
+      '/api': { target: process.env.FILEGRID_API ?? 'http://localhost:8080', changeOrigin: true, secure: false },
     },
   },
   build: { chunkSizeWarningLimit: 900 },
